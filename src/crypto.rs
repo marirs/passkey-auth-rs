@@ -2,14 +2,20 @@
 //! performs in a WebAuthn ceremony.
 //!
 //! Algorithms (matching [`CoseKey`]):
-//!   * ES256: ECDSA P-256 with SHA-256, signature DER-encoded (not raw r||s)
-//!   * EdDSA: Ed25519, 64-byte signature
-//!   * RS256: RSASSA-PKCS1-v1_5 with SHA-256, signature as long as the modulus
+//!   * ES256, ES384, ES512 (and ESP256, ESP384, ESP512): ECDSA on P-256,
+//!     P-384 or P-521 with SHA-256, SHA-384 or SHA-512, signature
+//!     DER-encoded (not raw r||s), as WebAuthn-3 §6.5.5 requires
+//!   * EdDSA with Ed25519 (and Ed25519, -19): 64-byte signature
+//!   * EdDSA with Ed448 (and Ed448, -53): 114-byte signature, empty context
+//!   * RS256, RS384, RS512: RSASSA-PKCS1-v1_5, signature as long as the
+//!     modulus
+//!   * PS256, PS384, PS512: RSASSA-PSS with MGF1 over the same hash and a
+//!     salt as long as the hash (RFC 8230 §2)
 //!   * ML-DSA-44/65/87 (`pqc` feature): FIPS 204 pure mode, empty context
 //!
 //! WebAuthn signs `authenticatorData || SHA-256(clientDataJSON)`. The
 //! message arrives as its parts and is hashed part by part, so it is never
-//! concatenated into a new buffer.
+//! concatenated into a new buffer, except for Ed448 (see [`verify`]).
 
 use p256::ecdsa::Signature as EsSig;
 use rsa::signature::MultipartVerifier as _;
@@ -27,26 +33,86 @@ pub(crate) fn verify(key: &CoseKey, msg: &[&[u8]], sig: &[u8]) -> Result<()> {
         // rejecting the high-S form, and webauthn-rs, WebAuthn4J and
         // Yubico java-webauthn-server accept both. The single-use
         // challenge makes the malleable variant useless for replay, so
-        // either form is accepted here.
+        // either form is accepted here, on every curve.
         CoseKey::Es256(vk) => {
             EsSig::from_der(sig).is_ok_and(|s| vk.multipart_verify(msg, &s).is_ok())
         }
         CoseKey::Ed25519(vk) => ed25519_dalek::Signature::from_slice(sig)
             .is_ok_and(|s| vk.multipart_verify(msg, &s).is_ok()),
-        CoseKey::Rs256(vk) => {
-            use rsa::signature::DigestVerifier as _;
-            use sha2::Digest as _;
-            let feed = |d: &mut sha2::Sha256| {
-                msg.iter().for_each(|part| d.update(part));
-                Ok(())
-            };
-            rsa::pkcs1v15::Signature::try_from(sig)
-                .is_ok_and(|s| vk.verify_digest(feed, &s).is_ok())
-        }
+        CoseKey::Rs256(vk) => rsa_pkcs1v15(vk, msg, sig),
         #[cfg(feature = "pqc")]
         CoseKey::MlDsa(vk) => vk.verify(msg, sig),
+        #[cfg(feature = "fully-specified")]
+        CoseKey::Esp256(vk) => {
+            EsSig::from_der(sig).is_ok_and(|s| vk.multipart_verify(msg, &s).is_ok())
+        }
+        #[cfg(feature = "fully-specified")]
+        CoseKey::Ed25519Fs(vk) => ed25519_dalek::Signature::from_slice(sig)
+            .is_ok_and(|s| vk.multipart_verify(msg, &s).is_ok()),
+        #[cfg(feature = "es384")]
+        CoseKey::Es384 { key, .. } => p384::ecdsa::Signature::from_der(sig)
+            .is_ok_and(|s| key.multipart_verify(msg, &s).is_ok()),
+        #[cfg(feature = "es512")]
+        CoseKey::Es512 { key, .. } => p521::ecdsa::Signature::from_der(sig)
+            .is_ok_and(|s| key.multipart_verify(msg, &s).is_ok()),
+        // Ed448 hashes the message with SHAKE256 after R and A, and the
+        // crate verifies only a whole message, so the parts are copied
+        // into one buffer. R must be a canonical point encoding, which the
+        // crate does not check.
+        #[cfg(feature = "ed448")]
+        CoseKey::Ed448 { key, .. } => {
+            sig.get(..57)
+                .and_then(|r| <&[u8; 57]>::try_from(r).ok())
+                .is_some_and(crate::cose::ed448_canonical)
+                && ed448_goldilocks::Signature::from_slice(sig)
+                    .is_ok_and(|s| key.verify_raw(&s, &msg.concat()).is_ok())
+        }
+        #[cfg(feature = "rs384")]
+        CoseKey::Rs384(vk) => rsa_pkcs1v15(vk, msg, sig),
+        #[cfg(feature = "rs512")]
+        CoseKey::Rs512(vk) => rsa_pkcs1v15(vk, msg, sig),
+        #[cfg(feature = "rsa-pss")]
+        CoseKey::Ps256(vk) => rsa_pss(vk, msg, sig),
+        #[cfg(feature = "rsa-pss")]
+        CoseKey::Ps384(vk) => rsa_pss(vk, msg, sig),
+        #[cfg(feature = "rsa-pss")]
+        CoseKey::Ps512(vk) => rsa_pss(vk, msg, sig),
     };
     if ok { Ok(()) } else { Err(Error::BadSignature) }
+}
+
+/// RSASSA-PKCS1-v1_5 verification with hash `D`, feeding `msg` part by
+/// part.
+fn rsa_pkcs1v15<D>(vk: &rsa::pkcs1v15::VerifyingKey<D>, msg: &[&[u8]], sig: &[u8]) -> bool
+where
+    D: sha2::Digest + sha2::digest::Update,
+    rsa::pkcs1v15::VerifyingKey<D>: rsa::signature::DigestVerifier<D, rsa::pkcs1v15::Signature>,
+{
+    use rsa::signature::DigestVerifier as _;
+    let feed = |d: &mut D| {
+        msg.iter()
+            .for_each(|part| sha2::digest::Update::update(d, part));
+        Ok(())
+    };
+    rsa::pkcs1v15::Signature::try_from(sig).is_ok_and(|s| vk.verify_digest(feed, &s).is_ok())
+}
+
+/// RSASSA-PSS verification with hash `D`. `rsa::pss::VerifyingKey::new`
+/// fixes MGF1 to `D` and the salt length to the output size of `D`, and
+/// verification refuses any other salt length.
+#[cfg(feature = "rsa-pss")]
+fn rsa_pss<D>(vk: &rsa::pss::VerifyingKey<D>, msg: &[&[u8]], sig: &[u8]) -> bool
+where
+    D: sha2::Digest + sha2::digest::Update,
+    rsa::pss::VerifyingKey<D>: rsa::signature::DigestVerifier<D, rsa::pss::Signature>,
+{
+    use rsa::signature::DigestVerifier as _;
+    let feed = |d: &mut D| {
+        msg.iter()
+            .for_each(|part| sha2::digest::Update::update(d, part));
+        Ok(())
+    };
+    rsa::pss::Signature::try_from(sig).is_ok_and(|s| vk.verify_digest(feed, &s).is_ok())
 }
 
 /// ML-DSA verifying key for one of the three FIPS 204 parameter sets.
@@ -193,6 +259,178 @@ mod tests {
             }
         }
         assert_eq!(checked, 259);
+    }
+
+    /// COSE_Key bytes for `kty`/`alg` with the parameters in `params`.
+    #[cfg(any(
+        feature = "es384",
+        feature = "es512",
+        feature = "ed448",
+        feature = "rs384",
+        feature = "rs512",
+        feature = "rsa-pss"
+    ))]
+    fn cose(kty: i64, alg: i64, params: Vec<(i64, ciborium::value::Value)>) -> CoseKey {
+        use ciborium::value::Value;
+        let mut entries = vec![
+            (Value::from(1), Value::from(kty)),
+            (Value::from(3), Value::from(alg)),
+        ];
+        entries.extend(params.into_iter().map(|(k, v)| (Value::from(k), v)));
+        let mut out = Vec::new();
+        ciborium::ser::into_writer(&Value::Map(entries), &mut out).unwrap();
+        CoseKey::parse(&out).unwrap()
+    }
+
+    /// Runs every case of the trimmed C2SP Wycheproof file `json` through
+    /// [`verify`] with the key `key` builds from each test group. Returns
+    /// the number of cases.
+    #[cfg(any(
+        feature = "es384",
+        feature = "es512",
+        feature = "ed448",
+        feature = "rs384",
+        feature = "rs512",
+        feature = "rsa-pss"
+    ))]
+    fn wycheproof(json: &str, key: impl Fn(&serde_json::Value) -> CoseKey) -> usize {
+        let doc: serde_json::Value = serde_json::from_str(json).unwrap();
+        let mut checked = 0;
+        for group in doc["testGroups"].as_array().unwrap() {
+            let key = key(group);
+            for case in group["tests"].as_array().unwrap() {
+                let msg = hex::decode(case["msg"].as_str().unwrap()).unwrap();
+                let sig = hex::decode(case["sig"].as_str().unwrap()).unwrap();
+                let verified = verify(&key, &[&msg], &sig).is_ok();
+                match case["result"].as_str().unwrap() {
+                    "valid" => assert!(verified, "tcId {} must verify", case["tcId"]),
+                    "invalid" => assert!(!verified, "tcId {} must not verify", case["tcId"]),
+                    _ => {} // "acceptable": either outcome is allowed
+                }
+                checked += 1;
+            }
+        }
+        checked
+    }
+
+    /// EC2 key from a Wycheproof group's SEC1 uncompressed point.
+    #[cfg(any(feature = "es384", feature = "es512"))]
+    fn ec2(alg: i64, crv: i64) -> impl Fn(&serde_json::Value) -> CoseKey {
+        move |group| {
+            let point = hex::decode(group["key"].as_str().unwrap()).unwrap();
+            let coord = (point.len() - 1) / 2;
+            cose(
+                2,
+                alg,
+                vec![
+                    (-1, crv.into()),
+                    (-2, point[1..=coord].to_vec().into()),
+                    (-3, point[1 + coord..].to_vec().into()),
+                ],
+            )
+        }
+    }
+
+    /// RSA key from a Wycheproof group's modulus and exponent.
+    #[cfg(any(feature = "rs384", feature = "rs512", feature = "rsa-pss"))]
+    fn rsa(alg: i64) -> impl Fn(&serde_json::Value) -> CoseKey {
+        move |group| {
+            let field = |name: &str| hex::decode(group[name].as_str().unwrap()).unwrap();
+            cose(
+                3,
+                alg,
+                vec![(-1, field("n").into()), (-2, field("e").into())],
+            )
+        }
+    }
+
+    /// C2SP Wycheproof ECDSA P-384 / SHA-384 vectors with DER signatures,
+    /// through a COSE ES384 key.
+    #[cfg(feature = "es384")]
+    #[test]
+    fn wycheproof_es384() {
+        let json = include_str!("../tests/fixtures/wycheproof-ecdsa-p384-sha384.json");
+        assert_eq!(wycheproof(json, ec2(-35, 2)), 504);
+    }
+
+    /// C2SP Wycheproof ECDSA P-521 / SHA-512 vectors with DER signatures,
+    /// through a COSE ES512 key.
+    #[cfg(feature = "es512")]
+    #[test]
+    fn wycheproof_es512() {
+        let json = include_str!("../tests/fixtures/wycheproof-ecdsa-p521-sha512.json");
+        assert_eq!(wycheproof(json, ec2(-36, 3)), 542);
+    }
+
+    /// C2SP Wycheproof Ed448 vectors through a COSE EdDSA key with crv
+    /// Ed448.
+    #[cfg(feature = "ed448")]
+    #[test]
+    fn wycheproof_ed448() {
+        let json = include_str!("../tests/fixtures/wycheproof-ed448.json");
+        let key = |group: &serde_json::Value| {
+            let x = hex::decode(group["key"].as_str().unwrap()).unwrap();
+            cose(1, -8, vec![(-1, 7.into()), (-2, x.into())])
+        };
+        assert_eq!(wycheproof(json, key), 87);
+    }
+
+    /// C2SP Wycheproof RSASSA-PKCS1-v1_5 SHA-384 vectors (2048-bit key).
+    #[cfg(feature = "rs384")]
+    #[test]
+    fn wycheproof_rs384() {
+        let json = include_str!("../tests/fixtures/wycheproof-rsa-2048-sha384.json");
+        assert_eq!(wycheproof(json, rsa(-258)), 258);
+    }
+
+    /// C2SP Wycheproof RSASSA-PKCS1-v1_5 SHA-512 vectors (2048-bit keys,
+    /// e = 65537 and e = 3).
+    #[cfg(feature = "rs512")]
+    #[test]
+    fn wycheproof_rs512() {
+        let json = include_str!("../tests/fixtures/wycheproof-rsa-2048-sha512.json");
+        assert_eq!(wycheproof(json, rsa(-259)), 259);
+    }
+
+    /// C2SP Wycheproof RSASSA-PSS vectors with MGF1 over the same hash and
+    /// a salt as long as the hash: SHA-256 (2048-bit key), SHA-384
+    /// (2048-bit key) and SHA-512 (4096-bit key).
+    #[cfg(feature = "rsa-pss")]
+    #[test]
+    fn wycheproof_pss() {
+        let ps256 = include_str!("../tests/fixtures/wycheproof-rsa-pss-2048-sha256-32.json");
+        let ps384 = include_str!("../tests/fixtures/wycheproof-rsa-pss-2048-sha384-48.json");
+        let ps512 = include_str!("../tests/fixtures/wycheproof-rsa-pss-4096-sha512-64.json");
+        assert_eq!(wycheproof(ps256, rsa(-37)), 108);
+        assert_eq!(wycheproof(ps384, rsa(-38)), 141);
+        assert_eq!(wycheproof(ps512, rsa(-39)), 179);
+    }
+
+    /// PS256 requires a 32-byte salt: the signatures the Wycheproof
+    /// SHA-256 file with an empty salt marks valid are all refused.
+    #[cfg(feature = "rsa-pss")]
+    #[test]
+    fn pss_refuses_other_salt_lengths() {
+        let doc: serde_json::Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/wycheproof-rsa-pss-2048-sha256-0.json"
+        ))
+        .unwrap();
+        let group = &doc["testGroups"][0];
+        let key = rsa(-37)(group);
+        let mut valid_with_salt_0 = 0;
+        for case in group["tests"].as_array().unwrap() {
+            let msg = hex::decode(case["msg"].as_str().unwrap()).unwrap();
+            let sig = hex::decode(case["sig"].as_str().unwrap()).unwrap();
+            if case["result"] == "valid" {
+                assert!(
+                    verify(&key, &[&msg], &sig).is_err(),
+                    "tcId {}",
+                    case["tcId"]
+                );
+                valid_with_salt_0 += 1;
+            }
+        }
+        assert_eq!(valid_with_salt_0, 61);
     }
 
     /// NIST ACVP ML-DSA sigVer vectors (FIPS 204, external interface, pure

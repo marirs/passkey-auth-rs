@@ -68,8 +68,11 @@ pub enum Error {
     Cbor(String),
 
     /// COSE key used an algorithm this build does not accept: ES256,
-    /// EdDSA and RS256 always, ML-DSA-44/65/87 with the `pqc` feature (and,
-    /// at registration, only when the relying party enabled ML-DSA).
+    /// EdDSA and RS256 always, the optional algorithms with their Cargo
+    /// feature (`pqc`, `es384`, `es512`, `ed448`, `rs384`, `rs512`,
+    /// `rsa-pss`, `fully-specified`) and, at registration, only when the
+    /// relying party enabled them with the matching `Webauthn::allow_*`
+    /// builder.
     #[error("unsupported COSE algorithm: {0}")]
     UnsupportedAlg(i64),
 

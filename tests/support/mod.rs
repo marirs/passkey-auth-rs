@@ -44,6 +44,7 @@ pub const FLAG_ED: u8 = 1 << 7;
 pub const RSA_1024: &[u8] = include_bytes!("../fixtures/rsa-1024-test-key.pk8.der");
 pub const RSA_2048: &[u8] = include_bytes!("../fixtures/rsa-2048-test-key.pk8.der");
 pub const RSA_4096: &[u8] = include_bytes!("../fixtures/rsa-4096-test-key.pk8.der");
+pub const RSA_8192: &[u8] = include_bytes!("../fixtures/rsa-8192-test-key.pk8.der");
 
 /// Signature algorithm of a synthetic credential.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +58,34 @@ pub enum Alg {
     MlDsa65,
     #[cfg(feature = "pqc")]
     MlDsa87,
+    #[cfg(feature = "fully-specified")]
+    Esp256,
+    #[cfg(feature = "fully-specified")]
+    Ed25519,
+    #[cfg(feature = "es384")]
+    Es384,
+    #[cfg(all(feature = "es384", feature = "fully-specified"))]
+    Esp384,
+    #[cfg(feature = "es512")]
+    Es512,
+    #[cfg(all(feature = "es512", feature = "fully-specified"))]
+    Esp512,
+    /// Ed448 declared as EdDSA (-8) with crv Ed448.
+    #[cfg(feature = "ed448")]
+    Ed448EdDsa,
+    /// Ed448 declared as Ed448 (-53).
+    #[cfg(all(feature = "ed448", feature = "fully-specified"))]
+    Ed448,
+    #[cfg(feature = "rs384")]
+    Rs384,
+    #[cfg(feature = "rs512")]
+    Rs512,
+    #[cfg(feature = "rsa-pss")]
+    Ps256,
+    #[cfg(feature = "rsa-pss")]
+    Ps384,
+    #[cfg(feature = "rsa-pss")]
+    Ps512,
 }
 
 impl Alg {
@@ -64,12 +93,48 @@ impl Alg {
     #[cfg(feature = "pqc")]
     pub const ML_DSA: [Alg; 3] = [Alg::MlDsa44, Alg::MlDsa65, Alg::MlDsa87];
 
+    /// The optional algorithms other than ML-DSA this build compiles.
+    pub const OPTIONAL: &[Alg] = &[
+        #[cfg(feature = "fully-specified")]
+        Alg::Esp256,
+        #[cfg(feature = "fully-specified")]
+        Alg::Ed25519,
+        #[cfg(feature = "es384")]
+        Alg::Es384,
+        #[cfg(all(feature = "es384", feature = "fully-specified"))]
+        Alg::Esp384,
+        #[cfg(feature = "es512")]
+        Alg::Es512,
+        #[cfg(all(feature = "es512", feature = "fully-specified"))]
+        Alg::Esp512,
+        #[cfg(feature = "ed448")]
+        Alg::Ed448EdDsa,
+        #[cfg(all(feature = "ed448", feature = "fully-specified"))]
+        Alg::Ed448,
+        #[cfg(feature = "rs384")]
+        Alg::Rs384,
+        #[cfg(feature = "rs512")]
+        Alg::Rs512,
+        #[cfg(feature = "rsa-pss")]
+        Alg::Ps256,
+        #[cfg(feature = "rsa-pss")]
+        Alg::Ps384,
+        #[cfg(feature = "rsa-pss")]
+        Alg::Ps512,
+    ];
+
     /// Every algorithm this build supports.
     pub fn all() -> Vec<Alg> {
         let algs = Self::CLASSICAL.to_vec();
         #[cfg(feature = "pqc")]
         let algs = [algs, Self::ML_DSA.to_vec()].concat();
-        algs
+        [algs, Self::OPTIONAL.to_vec()].concat()
+    }
+
+    /// `true` for the RSA algorithms, whose deterministic keys all come
+    /// from the same test key.
+    pub fn is_rsa(self) -> bool {
+        self.cose() <= -257 || (-39..=-37).contains(&self.cose())
     }
 
     pub fn name(self) -> &'static str {
@@ -83,6 +148,32 @@ impl Alg {
             Alg::MlDsa65 => "ML-DSA-65",
             #[cfg(feature = "pqc")]
             Alg::MlDsa87 => "ML-DSA-87",
+            #[cfg(feature = "fully-specified")]
+            Alg::Esp256 => "ESP256",
+            #[cfg(feature = "fully-specified")]
+            Alg::Ed25519 => "Ed25519",
+            #[cfg(feature = "es384")]
+            Alg::Es384 => "ES384",
+            #[cfg(all(feature = "es384", feature = "fully-specified"))]
+            Alg::Esp384 => "ESP384",
+            #[cfg(feature = "es512")]
+            Alg::Es512 => "ES512",
+            #[cfg(all(feature = "es512", feature = "fully-specified"))]
+            Alg::Esp512 => "ESP512",
+            #[cfg(feature = "ed448")]
+            Alg::Ed448EdDsa => "EdDSA-Ed448",
+            #[cfg(all(feature = "ed448", feature = "fully-specified"))]
+            Alg::Ed448 => "Ed448",
+            #[cfg(feature = "rs384")]
+            Alg::Rs384 => "RS384",
+            #[cfg(feature = "rs512")]
+            Alg::Rs512 => "RS512",
+            #[cfg(feature = "rsa-pss")]
+            Alg::Ps256 => "PS256",
+            #[cfg(feature = "rsa-pss")]
+            Alg::Ps384 => "PS384",
+            #[cfg(feature = "rsa-pss")]
+            Alg::Ps512 => "PS512",
         }
     }
 
@@ -98,8 +189,57 @@ impl Alg {
             Alg::MlDsa65 => -49,
             #[cfg(feature = "pqc")]
             Alg::MlDsa87 => -50,
+            #[cfg(feature = "fully-specified")]
+            Alg::Esp256 => -9,
+            #[cfg(feature = "fully-specified")]
+            Alg::Ed25519 => -19,
+            #[cfg(feature = "es384")]
+            Alg::Es384 => -35,
+            #[cfg(all(feature = "es384", feature = "fully-specified"))]
+            Alg::Esp384 => -51,
+            #[cfg(feature = "es512")]
+            Alg::Es512 => -36,
+            #[cfg(all(feature = "es512", feature = "fully-specified"))]
+            Alg::Esp512 => -52,
+            #[cfg(feature = "ed448")]
+            Alg::Ed448EdDsa => -8,
+            #[cfg(all(feature = "ed448", feature = "fully-specified"))]
+            Alg::Ed448 => -53,
+            #[cfg(feature = "rs384")]
+            Alg::Rs384 => -258,
+            #[cfg(feature = "rs512")]
+            Alg::Rs512 => -259,
+            #[cfg(feature = "rsa-pss")]
+            Alg::Ps256 => -37,
+            #[cfg(feature = "rsa-pss")]
+            Alg::Ps384 => -38,
+            #[cfg(feature = "rsa-pss")]
+            Alg::Ps512 => -39,
         }
     }
+}
+
+/// A relying party with every optional algorithm this build compiles
+/// turned on.
+pub fn webauthn_all() -> passkey_auth::Webauthn {
+    let wa = passkey_auth::Webauthn::new(RP_ID, "Example", ORIGIN);
+    #[cfg(feature = "pqc")]
+    let wa = wa.allow_ml_dsa(true);
+    #[cfg(feature = "es384")]
+    let wa = wa.allow_es384(true);
+    #[cfg(feature = "es512")]
+    let wa = wa.allow_es512(true);
+    #[cfg(feature = "ed448")]
+    let wa = wa.allow_ed448(true);
+    #[cfg(feature = "rs384")]
+    let wa = wa.allow_rs384(true);
+    #[cfg(feature = "rs512")]
+    let wa = wa.allow_rs512(true);
+    #[cfg(feature = "rsa-pss")]
+    let wa = wa.allow_rsa_pss(true);
+    #[cfg(feature = "fully-specified")]
+    let wa = wa.allow_fully_specified(true);
+    wa
 }
 
 /// A private key of any supported algorithm.
@@ -113,6 +253,37 @@ pub enum Key {
     MlDsa65(Box<ml_dsa::SigningKey<ml_dsa::MlDsa65>>),
     #[cfg(feature = "pqc")]
     MlDsa87(Box<ml_dsa::SigningKey<ml_dsa::MlDsa87>>),
+    /// A P-256 key declared as ESP256.
+    #[cfg(feature = "fully-specified")]
+    Esp256(p256::ecdsa::SigningKey),
+    /// An Ed25519 key declared as Ed25519 (-19).
+    #[cfg(feature = "fully-specified")]
+    Ed25519(ed25519_dalek::SigningKey),
+    /// A P-384 key and the algorithm it declares (ES384 or ESP384).
+    #[cfg(feature = "es384")]
+    P384(p384::ecdsa::SigningKey, Alg),
+    /// A P-521 key and the algorithm it declares (ES512 or ESP512).
+    #[cfg(feature = "es512")]
+    P521(Box<p521::ecdsa::SigningKey>, Alg),
+    /// An Ed448 key and the algorithm it declares (EdDSA or Ed448).
+    #[cfg(feature = "ed448")]
+    Ed448(Box<ed448_goldilocks::SigningKey>, Alg),
+    /// An RSA key and the algorithm it signs with (RS384, RS512, PS256,
+    /// PS384 or PS512).
+    #[cfg(any(feature = "rs384", feature = "rs512", feature = "rsa-pss"))]
+    Rsa(Box<rsa::PrivateKey>, Alg),
+}
+
+/// RSA test key `pkcs8_der` signing with `alg` (RS384, RS512 or PS*).
+#[cfg(any(feature = "rs384", feature = "rs512", feature = "rsa-pss"))]
+pub fn rsa_key_for(pkcs8_der: &[u8], alg: Alg) -> Key {
+    let private = rsa::PrivateKey::from_pkcs8_der(pkcs8_der).expect("RSA test key");
+    Key::Rsa(Box::new(private), alg)
+}
+
+/// The P-256 key that signs the certificates of the other key types.
+pub fn issuer_key() -> p256::ecdsa::SigningKey {
+    p256::ecdsa::SigningKey::from_bytes(&[0x11; 32].into()).expect("p256")
 }
 
 pub fn rsa_key(pkcs8_der: &[u8]) -> Key {
@@ -142,6 +313,30 @@ impl Key {
             Alg::MlDsa87 => {
                 Key::MlDsa87(Box::new(ml_dsa::SigningKey::from_seed(&[seed; 32].into())))
             }
+            #[cfg(feature = "fully-specified")]
+            Alg::Esp256 => {
+                Key::Esp256(p256::ecdsa::SigningKey::from_bytes(&[seed; 32].into()).expect("p256"))
+            }
+            #[cfg(feature = "fully-specified")]
+            Alg::Ed25519 => Key::Ed25519(ed25519_dalek::SigningKey::from_bytes(&[seed; 32])),
+            #[cfg(feature = "es384")]
+            Alg::Es384 => p384_key(seed, alg),
+            #[cfg(all(feature = "es384", feature = "fully-specified"))]
+            Alg::Esp384 => p384_key(seed, alg),
+            #[cfg(feature = "es512")]
+            Alg::Es512 => p521_key(seed, alg),
+            #[cfg(all(feature = "es512", feature = "fully-specified"))]
+            Alg::Esp512 => p521_key(seed, alg),
+            #[cfg(feature = "ed448")]
+            Alg::Ed448EdDsa => ed448_key(seed, alg),
+            #[cfg(all(feature = "ed448", feature = "fully-specified"))]
+            Alg::Ed448 => ed448_key(seed, alg),
+            #[cfg(feature = "rs384")]
+            Alg::Rs384 => rsa_key_for(RSA_2048, alg),
+            #[cfg(feature = "rs512")]
+            Alg::Rs512 => rsa_key_for(RSA_2048, alg),
+            #[cfg(feature = "rsa-pss")]
+            Alg::Ps256 | Alg::Ps384 | Alg::Ps512 => rsa_key_for(RSA_2048, alg),
         }
     }
 
@@ -156,23 +351,28 @@ impl Key {
             Key::MlDsa65(_) => Alg::MlDsa65,
             #[cfg(feature = "pqc")]
             Key::MlDsa87(_) => Alg::MlDsa87,
+            #[cfg(feature = "fully-specified")]
+            Key::Esp256(_) => Alg::Esp256,
+            #[cfg(feature = "fully-specified")]
+            Key::Ed25519(_) => Alg::Ed25519,
+            #[cfg(feature = "es384")]
+            Key::P384(_, alg) => *alg,
+            #[cfg(feature = "es512")]
+            Key::P521(_, alg) => *alg,
+            #[cfg(feature = "ed448")]
+            Key::Ed448(_, alg) => *alg,
+            #[cfg(any(feature = "rs384", feature = "rs512", feature = "rsa-pss"))]
+            Key::Rsa(_, alg) => *alg,
         }
     }
 
     /// COSE_Key encoding of the public key.
     pub fn cose_public_key(&self) -> Vec<u8> {
         let (kty, params) = match self {
-            Key::Es256(sk) => {
-                let point = sk.verifying_key().to_sec1_point(false);
-                (
-                    2,
-                    vec![
-                        (int(-1), int(1)),
-                        (int(-2), Cbor::Bytes(point.x().expect("x").to_vec())),
-                        (int(-3), Cbor::Bytes(point.y().expect("y").to_vec())),
-                    ],
-                )
-            }
+            Key::Es256(sk) => (
+                2,
+                ec2_params(1, sk.verifying_key().to_sec1_point(false).as_bytes()),
+            ),
             Key::EdDsa(sk) => (
                 1,
                 vec![
@@ -181,20 +381,8 @@ impl Key {
                 ],
             ),
             Key::Rs256(sk) => {
-                let public = sk.as_ref().as_ref();
-                (
-                    3,
-                    vec![
-                        (
-                            int(-1),
-                            Cbor::Bytes(public.n().to_be_bytes_trimmed_vartime().to_vec()),
-                        ),
-                        (
-                            int(-2),
-                            Cbor::Bytes(public.e().to_be_bytes_trimmed_vartime().to_vec()),
-                        ),
-                    ],
-                )
+                let private: &rsa::PrivateKey = sk.as_ref().as_ref();
+                (3, rsa_params(private))
             }
             #[cfg(feature = "pqc")]
             Key::MlDsa44(sk) => (7, vec![(int(-1), Cbor::Bytes(ml_dsa_pub(sk.as_ref())))]),
@@ -202,6 +390,39 @@ impl Key {
             Key::MlDsa65(sk) => (7, vec![(int(-1), Cbor::Bytes(ml_dsa_pub(sk.as_ref())))]),
             #[cfg(feature = "pqc")]
             Key::MlDsa87(sk) => (7, vec![(int(-1), Cbor::Bytes(ml_dsa_pub(sk.as_ref())))]),
+            #[cfg(feature = "fully-specified")]
+            Key::Esp256(sk) => (
+                2,
+                ec2_params(1, sk.verifying_key().to_sec1_point(false).as_bytes()),
+            ),
+            #[cfg(feature = "fully-specified")]
+            Key::Ed25519(sk) => (
+                1,
+                vec![
+                    (int(-1), int(6)),
+                    (int(-2), Cbor::Bytes(sk.verifying_key().to_bytes().to_vec())),
+                ],
+            ),
+            #[cfg(feature = "es384")]
+            Key::P384(sk, _) => (
+                2,
+                ec2_params(2, sk.verifying_key().to_sec1_point(false).as_bytes()),
+            ),
+            #[cfg(feature = "es512")]
+            Key::P521(sk, _) => (
+                2,
+                ec2_params(3, sk.verifying_key().to_sec1_point(false).as_bytes()),
+            ),
+            #[cfg(feature = "ed448")]
+            Key::Ed448(sk, _) => (
+                1,
+                vec![
+                    (int(-1), int(7)),
+                    (int(-2), Cbor::Bytes(sk.verifying_key().to_bytes().to_vec())),
+                ],
+            ),
+            #[cfg(any(feature = "rs384", feature = "rs512", feature = "rsa-pss"))]
+            Key::Rsa(sk, _) => (3, rsa_params(&**sk)),
         };
         let mut entries = vec![(int(1), int(kty)), (int(3), int(self.alg().cose()))];
         entries.extend(params);
@@ -225,7 +446,112 @@ impl Key {
             Key::MlDsa65(sk) => sk.sign(msg).encode().to_vec(),
             #[cfg(feature = "pqc")]
             Key::MlDsa87(sk) => sk.sign(msg).encode().to_vec(),
+            #[cfg(feature = "fully-specified")]
+            Key::Esp256(sk) => {
+                let sig: p256::ecdsa::Signature = sk.sign(msg);
+                sig.to_der().to_bytes().to_vec()
+            }
+            #[cfg(feature = "fully-specified")]
+            Key::Ed25519(sk) => sk.sign(msg).to_bytes().to_vec(),
+            #[cfg(feature = "es384")]
+            Key::P384(sk, _) => {
+                let sig: p384::ecdsa::Signature = sk.sign(msg);
+                sig.to_der().to_bytes().to_vec()
+            }
+            #[cfg(feature = "es512")]
+            Key::P521(sk, _) => {
+                let sig: p521::ecdsa::Signature = sk.sign(msg);
+                sig.to_der().to_bytes().to_vec()
+            }
+            #[cfg(feature = "ed448")]
+            Key::Ed448(sk, _) => sk.sign_raw(msg).to_bytes().to_vec(),
+            #[cfg(any(feature = "rs384", feature = "rs512", feature = "rsa-pss"))]
+            Key::Rsa(sk, alg) => rsa_sign(sk, *alg, msg),
         }
+    }
+}
+
+/// EC2 parameters (crv, x, y) from a SEC1 uncompressed point.
+fn ec2_params(crv: i64, sec1: &[u8]) -> Vec<(Cbor, Cbor)> {
+    let coord = (sec1.len() - 1) / 2;
+    vec![
+        (int(-1), int(crv)),
+        (int(-2), Cbor::Bytes(sec1[1..=coord].to_vec())),
+        (int(-3), Cbor::Bytes(sec1[1 + coord..].to_vec())),
+    ]
+}
+
+/// RSA parameters (n, e).
+fn rsa_params(public: &impl PublicKeyParts) -> Vec<(Cbor, Cbor)> {
+    vec![
+        (
+            int(-1),
+            Cbor::Bytes(public.n().to_be_bytes_trimmed_vartime().to_vec()),
+        ),
+        (
+            int(-2),
+            Cbor::Bytes(public.e().to_be_bytes_trimmed_vartime().to_vec()),
+        ),
+    ]
+}
+
+#[cfg(feature = "es384")]
+fn p384_key(seed: u8, alg: Alg) -> Key {
+    Key::P384(
+        p384::ecdsa::SigningKey::from_bytes(&[seed; 48].into()).expect("p384"),
+        alg,
+    )
+}
+
+#[cfg(feature = "es512")]
+fn p521_key(seed: u8, alg: Alg) -> Key {
+    // The top byte stays below the P-521 group order's 0x01.
+    let mut secret = [seed; 66];
+    secret[0] = 0;
+    Key::P521(
+        Box::new(p521::ecdsa::SigningKey::from_slice(&secret).expect("p521")),
+        alg,
+    )
+}
+
+#[cfg(feature = "ed448")]
+fn ed448_key(seed: u8, alg: Alg) -> Key {
+    let secret = ed448_goldilocks::SecretKey::from([seed; 57]);
+    Key::Ed448(Box::new(ed448_goldilocks::SigningKey::from(&secret)), alg)
+}
+
+/// Signs with the RSA algorithm `alg`; PSS uses a random salt as long as
+/// the hash.
+#[cfg(any(feature = "rs384", feature = "rs512", feature = "rsa-pss"))]
+pub fn rsa_sign(sk: &rsa::PrivateKey, alg: Alg, msg: &[u8]) -> Vec<u8> {
+    #[cfg(feature = "rsa-pss")]
+    use rsa::signature::RandomizedSigner;
+    use rsa::signature::SignatureEncoding;
+    #[cfg(any(feature = "rs384", feature = "rs512"))]
+    use rsa::signature::Signer;
+    let sk = sk.clone();
+    match alg {
+        #[cfg(feature = "rs384")]
+        Alg::Rs384 => rsa::pkcs1v15::SigningKey::<sha2::Sha384>::new(sk)
+            .sign(msg)
+            .to_vec(),
+        #[cfg(feature = "rs512")]
+        Alg::Rs512 => rsa::pkcs1v15::SigningKey::<sha2::Sha512>::new(sk)
+            .sign(msg)
+            .to_vec(),
+        #[cfg(feature = "rsa-pss")]
+        Alg::Ps256 => rsa::pss::SigningKey::<Sha256>::new(sk)
+            .sign_with_rng(&mut rand::rng(), msg)
+            .to_vec(),
+        #[cfg(feature = "rsa-pss")]
+        Alg::Ps384 => rsa::pss::SigningKey::<sha2::Sha384>::new(sk)
+            .sign_with_rng(&mut rand::rng(), msg)
+            .to_vec(),
+        #[cfg(feature = "rsa-pss")]
+        Alg::Ps512 => rsa::pss::SigningKey::<sha2::Sha512>::new(sk)
+            .sign_with_rng(&mut rand::rng(), msg)
+            .to_vec(),
+        other => panic!("{} is not an optional RSA algorithm", other.name()),
     }
 }
 
@@ -468,7 +794,9 @@ pub fn basic_constraints(ca: bool) -> Extension {
     }
 }
 
-/// Self-signed DER certificate for `key` (ES256 or RS256).
+/// DER certificate for `key`: self-signed for ES256 and RS256 keys,
+/// signed by [`issuer_key`] for the other key types (this crate reads the
+/// leaf key only, never the certificate signature).
 pub fn certificate(key: &Key, subject: &str, extensions: Vec<Extension>) -> Vec<u8> {
     let profile = TestProfile {
         subject: Name::from_str(subject).expect("name"),
@@ -492,9 +820,36 @@ pub fn certificate(key: &Key, subject: &str, extensions: Vec<Extension>) -> Vec<
                 .build::<_, rsa::pkcs1v15::Signature>(sk.as_ref())
                 .expect("build")
         }
-        _ => panic!("attestation certificates are ES256 or RS256"),
+        other => {
+            let spki = other_spki(other);
+            CertificateBuilder::new(profile, serial, validity, spki)
+                .expect("builder")
+                .build::<_, p256::ecdsa::DerSignature>(&issuer_key())
+                .expect("build")
+        }
     };
     cert.to_der().expect("cert DER")
+}
+
+/// Subject public key info of a key type other than ES256 and RS256.
+#[allow(unreachable_code, unused_variables)]
+fn other_spki(key: &Key) -> x509_cert::spki::SubjectPublicKeyInfoOwned {
+    match key {
+        #[cfg(feature = "fully-specified")]
+        Key::Esp256(sk) => SubjectPublicKeyInfo::from_key(sk.verifying_key()).expect("spki"),
+        #[cfg(feature = "es384")]
+        Key::P384(sk, _) => SubjectPublicKeyInfo::from_key(sk.verifying_key()).expect("spki"),
+        #[cfg(feature = "es512")]
+        Key::P521(sk, _) => SubjectPublicKeyInfo::from_key(sk.verifying_key()).expect("spki"),
+        #[cfg(feature = "ed448")]
+        Key::Ed448(sk, _) => SubjectPublicKeyInfo::from_key(&sk.verifying_key()).expect("spki"),
+        #[cfg(any(feature = "rs384", feature = "rs512", feature = "rsa-pss"))]
+        Key::Rsa(sk, _) => {
+            let public: &rsa::PublicKey = sk.as_ref().as_ref();
+            SubjectPublicKeyInfo::from_key(public).expect("spki")
+        }
+        _ => panic!("no certificate support for {}", key.alg().name()),
+    }
 }
 
 /// `fmt: "packed"` with `x5c`, signed by `cert_key` with COSE alg `alg`.

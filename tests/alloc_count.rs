@@ -17,8 +17,7 @@ mod support;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use passkey_auth::Webauthn;
-use support::{Alg, Authenticator, ORIGIN, RP_ID};
+use support::{Alg, Authenticator, webauthn_all};
 
 struct Counting;
 
@@ -56,9 +55,7 @@ fn counted<T>(f: impl FnOnce() -> T) -> (T, usize) {
 
 #[test]
 fn allocations_per_verify_path() {
-    let wa = Webauthn::new(RP_ID, "Example", ORIGIN);
-    #[cfg(feature = "pqc")]
-    let wa = wa.allow_ml_dsa(true);
+    let wa = webauthn_all();
     for alg in Alg::all() {
         let mut authenticator = Authenticator::new(alg, 7);
         let (challenge, state) = wa.start_registration(b"user-1", "alice", "Alice", &[]);

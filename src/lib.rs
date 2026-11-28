@@ -1,11 +1,14 @@
 //! Pure-Rust WebAuthn server library, narrowed to the passkey
 //! ceremony. See `README.md` for scope and motivation.
 //!
-//! Credentials can use ES256, EdDSA and RS256, and with the `pqc`
-//! feature ML-DSA-44, ML-DSA-65 and ML-DSA-87
-//! (`Webauthn::allow_ml_dsa`). Attestation formats `none`, `packed` and
-//! `fido-u2f` are verified; certificate chains are not validated against
-//! a root.
+//! Credentials can use ES256, EdDSA and RS256. Optional Cargo features
+//! add ML-DSA-44, ML-DSA-65 and ML-DSA-87 (`pqc`), ES384 (`es384`), ES512
+//! (`es512`), Ed448 (`ed448`), RS384 (`rs384`), RS512 (`rs512`), PS256,
+//! PS384 and PS512 (`rsa-pss`) and the RFC 9864 fully-specified
+//! identifiers (`fully-specified`). Each is offered at registration only
+//! when the relying party turns it on with its `Webauthn::allow_*`
+//! builder. Attestation formats `none`, `packed` and `fido-u2f` are
+//! verified; certificate chains are not validated against a root.
 //!
 //! Quickstart:
 //! ```no_run
@@ -54,6 +57,7 @@
 #![deny(rust_2018_idioms)]
 #![warn(missing_docs)]
 
+mod alg_list;
 mod attestation;
 mod auth_data;
 mod cbor;

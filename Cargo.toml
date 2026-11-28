@@ -1,6 +1,6 @@
 [package]
 name        = "passkey-auth"
-version     = "0.3.1"
+version     = "0.3.2"
 edition     = "2024"
 rust-version = "1.89"
 license     = "MIT OR Apache-2.0"
@@ -13,7 +13,7 @@ authors     = ["Sriram <marirs@gmail.com>"]
 exclude     = ["fuzz/", ".github/"]
 
 [package.metadata.docs.rs]
-features = ["pqc"]
+features = ["pqc", "es384", "es512", "ed448", "rs384", "rs512", "rsa-pss", "fully-specified"]
 
 [lib]
 name = "passkey_auth"
@@ -53,10 +53,33 @@ rsa           = { version = "0.10", default-features = false, features = ["std",
 # ML-DSA (FIPS 204) verification behind the `pqc` feature.
 ml-dsa        = { version = "0.1.2", default-features = false, features = ["alloc"], optional = true }
 
+# ES384 and ES512 verification behind the `es384` and `es512` features.
+p384          = { version = "0.14", features = ["ecdsa"], optional = true }
+p521          = { version = "0.14", features = ["ecdsa"], optional = true }
+
+# Ed448 verification behind the `ed448` feature. RustCrypto has published
+# only pre-releases of the 0.14 line, so the version is pinned exactly.
+ed448-goldilocks = { version = "=0.14.0-pre.15", default-features = false, features = ["alloc", "pkcs8", "signing"], optional = true }
+
 [features]
 default = []
 # ML-DSA-44/65/87 credentials (COSE algorithms -48/-49/-50, RFC 9964).
 pqc     = ["dep:ml-dsa"]
+# ES384 credentials (COSE -35, ECDSA on P-384 with SHA-384).
+es384   = ["dep:p384"]
+# ES512 credentials (COSE -36, ECDSA on P-521 with SHA-512).
+es512   = ["dep:p521"]
+# Ed448 credentials (COSE -8 with crv Ed448).
+ed448   = ["dep:ed448-goldilocks"]
+# RS384 and RS512 credentials (COSE -258, -259, RSASSA-PKCS1-v1_5).
+rs384   = []
+rs512   = []
+# PS256, PS384 and PS512 credentials (COSE -37, -38, -39, RSASSA-PSS).
+rsa-pss = []
+# RFC 9864 fully-specified identifiers: ESP256 (-9) and Ed25519 (-19),
+# plus ESP384 (-51), ESP512 (-52) and Ed448 (-53) together with the
+# `es384`, `es512` and `ed448` features.
+fully-specified = []
 
 # `cfg(fuzzing)` (set by cargo-fuzz) exposes the parsers to the fuzz
 # targets in fuzz/ and the parser benchmarks in benches/.
@@ -104,6 +127,10 @@ rusqlite      = { version = "0.43", features = ["bundled"] }
 # tests/support (test keys only).
 rsa           = { version = "0.10", default-features = false, features = ["std", "encoding", "pkcs1v15"] }
 ml-dsa        = { version = "0.1.2", default-features = false, features = ["alloc"] }
+# ES384, ES512 and Ed448 signing and certificate keys for tests/support.
+p384          = { version = "0.14", features = ["ecdsa", "pkcs8", "pem"] }
+p521          = { version = "0.14", features = ["ecdsa", "pkcs8", "pem"] }
+ed448-goldilocks = { version = "=0.14.0-pre.15", features = ["alloc", "pkcs8", "signing"] }
 
 # Benchmarks under benches/.
 criterion     = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
