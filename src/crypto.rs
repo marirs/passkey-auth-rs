@@ -6,7 +6,7 @@
 //!     P-384 or P-521 with SHA-256, SHA-384 or SHA-512, signature
 //!     DER-encoded (not raw r||s), as WebAuthn-3 §6.5.5 requires
 //!   * EdDSA with Ed25519 (and Ed25519, -19): 64-byte signature
-//!   * EdDSA with Ed448 (and Ed448, -53): 114-byte signature, empty context
+//!   * Ed448 (-53): 114-byte signature, empty context
 //!   * RS256, RS384, RS512: RSASSA-PKCS1-v1_5, signature as long as the
 //!     modulus
 //!   * PS256, PS384, PS512: RSASSA-PSS with MGF1 over the same hash and a
@@ -60,7 +60,7 @@ pub(crate) fn verify(key: &CoseKey, msg: &[&[u8]], sig: &[u8]) -> Result<()> {
         // into one buffer. R must be a canonical point encoding, which the
         // crate does not check.
         #[cfg(feature = "ed448")]
-        CoseKey::Ed448 { key, .. } => {
+        CoseKey::Ed448(key) => {
             sig.get(..57)
                 .and_then(|r| <&[u8; 57]>::try_from(r).ok())
                 .is_some_and(crate::cose::ed448_canonical)
@@ -362,15 +362,14 @@ mod tests {
         assert_eq!(wycheproof(json, ec2(-36, 3)), 542);
     }
 
-    /// C2SP Wycheproof Ed448 vectors through a COSE EdDSA key with crv
-    /// Ed448.
+    /// C2SP Wycheproof Ed448 vectors through a COSE Ed448 (-53) key.
     #[cfg(feature = "ed448")]
     #[test]
     fn wycheproof_ed448() {
         let json = include_str!("../tests/fixtures/wycheproof-ed448.json");
         let key = |group: &serde_json::Value| {
             let x = hex::decode(group["key"].as_str().unwrap()).unwrap();
-            cose(1, -8, vec![(-1, 7.into()), (-2, x.into())])
+            cose(1, -53, vec![(-1, 7.into()), (-2, x.into())])
         };
         assert_eq!(wycheproof(json, key), 87);
     }

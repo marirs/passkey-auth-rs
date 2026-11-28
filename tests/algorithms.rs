@@ -122,8 +122,8 @@ fn es512_offered_after_the_defaults() {
 
 #[cfg(feature = "ed448")]
 #[test]
-fn ed448_adds_no_entry_without_fully_specified() {
-    assert_eq!(offered(&plain().allow_ed448(true)), [-7, -8, -257]);
+fn ed448_offered_after_the_defaults() {
+    assert_eq!(offered(&plain().allow_ed448(true)), [-7, -8, -257, -53]);
 }
 
 #[cfg(feature = "rs384")]
@@ -191,6 +191,48 @@ fn every_algorithm_in_order() {
     );
 }
 
+/// WebAuthn-3 §5.8.5: an EdDSA (-8) key MUST be Ed25519. A -8 key with crv
+/// Ed448 is refused at registration and at sign-in, in every build and
+/// whatever the relying party enabled.
+#[test]
+fn eddsa_key_with_crv_ed448_refused() {
+    let cose = |x: Vec<u8>| {
+        cbor(&Cbor::Map(vec![
+            (int(1), int(1)),
+            (int(3), int(-8)),
+            (int(-1), int(7)),
+            (int(-2), Cbor::Bytes(x)),
+        ]))
+    };
+    // A real Ed448 public key where the build has one, else 57 bytes.
+    #[cfg(feature = "ed448")]
+    let x = {
+        let key = Authenticator::new(Alg::Ed448, 16).cose_public_key();
+        let Cbor::Map(entries) = ciborium::de::from_reader(key.as_slice()).unwrap() else {
+            panic!("COSE key is a map");
+        };
+        entries
+            .into_iter()
+            .find_map(|(label, value)| (label == int(-2)).then(|| value.into_bytes().unwrap()))
+            .unwrap()
+    };
+    #[cfg(not(feature = "ed448"))]
+    let x = vec![1; 57];
+    let authenticator = Authenticator::new(Alg::EdDsa, 16);
+    let err = register_cose(&webauthn_all(), &authenticator, &cose(x.clone())).unwrap_err();
+    assert!(
+        err.to_string().contains("EdDSA expects crv=Ed25519"),
+        "{err}"
+    );
+
+    let mut authenticator = Authenticator::new(Alg::EdDsa, 16);
+    let err = authenticate_stored(&webauthn_all(), &mut authenticator, cose(x)).unwrap_err();
+    assert!(
+        err.to_string().contains("EdDSA expects crv=Ed25519"),
+        "{err}"
+    );
+}
+
 // ---------- registration and authentication policy ---------------------------
 
 #[test]
@@ -217,18 +259,18 @@ fn optional_credentials_authenticate_without_the_registration_switch() {
 
 #[cfg(all(feature = "ed448", feature = "fully-specified"))]
 #[test]
-fn ed448_needs_its_own_switch_besides_fully_specified() {
-    let wa = plain().allow_fully_specified(true);
-    for alg in [Alg::Ed448, Alg::Ed448EdDsa] {
-        let err = register(&wa, &Authenticator::new(alg, 4)).unwrap_err();
-        assert!(
-            matches!(err, Error::UnsupportedAlg(a) if a == alg.cose()),
-            "{}: {err:?}",
-            alg.name()
-        );
-    }
-    // The EdDSA switch is only for Ed448: Ed25519 under -8 stays accepted.
-    register(&wa, &Authenticator::new(Alg::EdDsa, 4)).unwrap();
+fn ed448_needs_allow_ed448_not_fully_specified() {
+    let err = register(
+        &plain().allow_fully_specified(true),
+        &Authenticator::new(Alg::Ed448, 4),
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::UnsupportedAlg(-53)), "{err:?}");
+    register(
+        &plain().allow_ed448(true),
+        &Authenticator::new(Alg::Ed448, 4),
+    )
+    .unwrap();
 }
 
 #[cfg(all(feature = "es384", feature = "fully-specified"))]
@@ -303,10 +345,12 @@ fn declared_alg_must_match_the_curve() {
         (Alg::Es384, -9),
         #[cfg(all(feature = "fully-specified", feature = "es512"))]
         (Alg::Es512, -51),
-        #[cfg(all(feature = "fully-specified", feature = "ed448"))]
+        #[cfg(feature = "ed448")]
         (Alg::EdDsa, -53),
+        #[cfg(feature = "ed448")]
+        (Alg::Ed448, -8),
         #[cfg(all(feature = "fully-specified", feature = "ed448"))]
-        (Alg::Ed448EdDsa, -19),
+        (Alg::Ed448, -19),
         #[cfg(feature = "rs384")]
         (Alg::Es256, -258),
         #[cfg(feature = "rsa-pss")]
@@ -483,7 +527,7 @@ fn der_to_raw(der: &[u8], scalar: usize) -> Vec<u8> {
 #[test]
 fn ed448_signature_length() {
     let wa = webauthn_all();
-    let mut authenticator = Authenticator::new(Alg::Ed448EdDsa, 14);
+    let mut authenticator = Authenticator::new(Alg::Ed448, 14);
     let credential = register(&wa, &authenticator).unwrap();
     let (challenge, state) = wa.start_authentication(std::slice::from_ref(&credential.id));
     let mut response = authenticator.assert(&challenge);
@@ -561,9 +605,11 @@ fn packed_x5c_alg_must_match_optional_certificate_keys() {
         #[cfg(feature = "es512")]
         (Alg::Es512, -35),
         #[cfg(feature = "ed448")]
-        (Alg::Ed448EdDsa, -7),
+        (Alg::Ed448, -7),
         #[cfg(feature = "ed448")]
-        (Alg::Ed448EdDsa, -19),
+        (Alg::Ed448, -8),
+        #[cfg(feature = "ed448")]
+        (Alg::Ed448, -19),
         #[cfg(feature = "rs384")]
         (Alg::Rs384, -7),
         #[cfg(feature = "rsa-pss")]
@@ -642,6 +688,14 @@ fn unsupported_without_the_feature() {
             (int(-3), Cbor::Bytes(vec![1; 48])),
         ]))
     };
+    let ed448 = || -> Vec<u8> {
+        cbor(&Cbor::Map(vec![
+            (int(1), int(1)),
+            (int(3), int(-53)),
+            (int(-1), int(7)),
+            (int(-2), Cbor::Bytes(vec![1; 57])),
+        ]))
+    };
     let rsa = |alg: i64| -> Vec<u8> {
         with_alg(&Authenticator::new(Alg::Rs256, 15).cose_public_key(), alg)
     };
@@ -659,6 +713,8 @@ fn unsupported_without_the_feature() {
         (-37, rsa(-37)),
         #[cfg(not(feature = "fully-specified"))]
         (-9, p256(-9)),
+        #[cfg(not(feature = "ed448"))]
+        (-53, ed448()),
     ];
     for (alg, cose) in cases {
         let mut authenticator = Authenticator::new(Alg::Es256, 15);
@@ -668,23 +724,4 @@ fn unsupported_without_the_feature() {
             "{alg}: {err:?}"
         );
     }
-}
-
-/// Without the `ed448` feature an EdDSA key with crv Ed448 is refused as
-/// in 0.3.1.
-#[cfg(not(feature = "ed448"))]
-#[test]
-fn ed448_refused_without_the_feature() {
-    let cose = cbor(&Cbor::Map(vec![
-        (int(1), int(1)),
-        (int(3), int(-8)),
-        (int(-1), int(7)),
-        (int(-2), Cbor::Bytes(vec![1; 57])),
-    ]));
-    let authenticator = Authenticator::new(Alg::EdDsa, 16);
-    let err = register_cose(&plain(), &authenticator, &cose).unwrap_err();
-    assert!(
-        err.to_string().contains("EdDSA expects crv=Ed25519"),
-        "{err}"
-    );
 }

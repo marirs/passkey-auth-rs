@@ -70,11 +70,8 @@ pub enum Alg {
     Es512,
     #[cfg(all(feature = "es512", feature = "fully-specified"))]
     Esp512,
-    /// Ed448 declared as EdDSA (-8) with crv Ed448.
+    /// Ed448 (-53).
     #[cfg(feature = "ed448")]
-    Ed448EdDsa,
-    /// Ed448 declared as Ed448 (-53).
-    #[cfg(all(feature = "ed448", feature = "fully-specified"))]
     Ed448,
     #[cfg(feature = "rs384")]
     Rs384,
@@ -108,8 +105,6 @@ impl Alg {
         #[cfg(all(feature = "es512", feature = "fully-specified"))]
         Alg::Esp512,
         #[cfg(feature = "ed448")]
-        Alg::Ed448EdDsa,
-        #[cfg(all(feature = "ed448", feature = "fully-specified"))]
         Alg::Ed448,
         #[cfg(feature = "rs384")]
         Alg::Rs384,
@@ -161,8 +156,6 @@ impl Alg {
             #[cfg(all(feature = "es512", feature = "fully-specified"))]
             Alg::Esp512 => "ESP512",
             #[cfg(feature = "ed448")]
-            Alg::Ed448EdDsa => "EdDSA-Ed448",
-            #[cfg(all(feature = "ed448", feature = "fully-specified"))]
             Alg::Ed448 => "Ed448",
             #[cfg(feature = "rs384")]
             Alg::Rs384 => "RS384",
@@ -202,8 +195,6 @@ impl Alg {
             #[cfg(all(feature = "es512", feature = "fully-specified"))]
             Alg::Esp512 => -52,
             #[cfg(feature = "ed448")]
-            Alg::Ed448EdDsa => -8,
-            #[cfg(all(feature = "ed448", feature = "fully-specified"))]
             Alg::Ed448 => -53,
             #[cfg(feature = "rs384")]
             Alg::Rs384 => -258,
@@ -265,9 +256,9 @@ pub enum Key {
     /// A P-521 key and the algorithm it declares (ES512 or ESP512).
     #[cfg(feature = "es512")]
     P521(Box<p521::ecdsa::SigningKey>, Alg),
-    /// An Ed448 key and the algorithm it declares (EdDSA or Ed448).
+    /// An Ed448 key, declared as Ed448 (-53).
     #[cfg(feature = "ed448")]
-    Ed448(Box<ed448_goldilocks::SigningKey>, Alg),
+    Ed448(Box<ed448_goldilocks::SigningKey>),
     /// An RSA key and the algorithm it signs with (RS384, RS512, PS256,
     /// PS384 or PS512).
     #[cfg(any(feature = "rs384", feature = "rs512", feature = "rsa-pss"))]
@@ -328,9 +319,7 @@ impl Key {
             #[cfg(all(feature = "es512", feature = "fully-specified"))]
             Alg::Esp512 => p521_key(seed, alg),
             #[cfg(feature = "ed448")]
-            Alg::Ed448EdDsa => ed448_key(seed, alg),
-            #[cfg(all(feature = "ed448", feature = "fully-specified"))]
-            Alg::Ed448 => ed448_key(seed, alg),
+            Alg::Ed448 => ed448_key(seed),
             #[cfg(feature = "rs384")]
             Alg::Rs384 => rsa_key_for(RSA_2048, alg),
             #[cfg(feature = "rs512")]
@@ -360,7 +349,7 @@ impl Key {
             #[cfg(feature = "es512")]
             Key::P521(_, alg) => *alg,
             #[cfg(feature = "ed448")]
-            Key::Ed448(_, alg) => *alg,
+            Key::Ed448(_) => Alg::Ed448,
             #[cfg(any(feature = "rs384", feature = "rs512", feature = "rsa-pss"))]
             Key::Rsa(_, alg) => *alg,
         }
@@ -414,7 +403,7 @@ impl Key {
                 ec2_params(3, sk.verifying_key().to_sec1_point(false).as_bytes()),
             ),
             #[cfg(feature = "ed448")]
-            Key::Ed448(sk, _) => (
+            Key::Ed448(sk) => (
                 1,
                 vec![
                     (int(-1), int(7)),
@@ -464,7 +453,7 @@ impl Key {
                 sig.to_der().to_bytes().to_vec()
             }
             #[cfg(feature = "ed448")]
-            Key::Ed448(sk, _) => sk.sign_raw(msg).to_bytes().to_vec(),
+            Key::Ed448(sk) => sk.sign_raw(msg).to_bytes().to_vec(),
             #[cfg(any(feature = "rs384", feature = "rs512", feature = "rsa-pss"))]
             Key::Rsa(sk, alg) => rsa_sign(sk, *alg, msg),
         }
@@ -515,9 +504,9 @@ fn p521_key(seed: u8, alg: Alg) -> Key {
 }
 
 #[cfg(feature = "ed448")]
-fn ed448_key(seed: u8, alg: Alg) -> Key {
+fn ed448_key(seed: u8) -> Key {
     let secret = ed448_goldilocks::SecretKey::from([seed; 57]);
-    Key::Ed448(Box::new(ed448_goldilocks::SigningKey::from(&secret)), alg)
+    Key::Ed448(Box::new(ed448_goldilocks::SigningKey::from(&secret)))
 }
 
 /// Signs with the RSA algorithm `alg`; PSS uses a random salt as long as
@@ -842,7 +831,7 @@ fn other_spki(key: &Key) -> x509_cert::spki::SubjectPublicKeyInfoOwned {
         #[cfg(feature = "es512")]
         Key::P521(sk, _) => SubjectPublicKeyInfo::from_key(sk.verifying_key()).expect("spki"),
         #[cfg(feature = "ed448")]
-        Key::Ed448(sk, _) => SubjectPublicKeyInfo::from_key(&sk.verifying_key()).expect("spki"),
+        Key::Ed448(sk) => SubjectPublicKeyInfo::from_key(&sk.verifying_key()).expect("spki"),
         #[cfg(any(feature = "rs384", feature = "rs512", feature = "rsa-pss"))]
         Key::Rsa(sk, _) => {
             let public: &rsa::PublicKey = sk.as_ref().as_ref();

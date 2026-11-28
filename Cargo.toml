@@ -10,7 +10,9 @@ readme      = "README.md"
 keywords    = ["webauthn", "passkey", "fido2", "authentication"]
 categories  = ["authentication", "cryptography"]
 authors     = ["Sriram <marirs@gmail.com>"]
-exclude     = ["fuzz/", ".github/"]
+# The Wycheproof vectors and the 8192-bit RSA key are the bulk of the
+# test fixtures; the tests that read them run from the repository.
+exclude     = ["fuzz/", ".github/", "tests/fixtures/wycheproof-*.json", "tests/fixtures/rsa-8192-test-key.pk8.der"]
 
 [package.metadata.docs.rs]
 features = ["pqc", "es384", "es512", "ed448", "rs384", "rs512", "rsa-pss", "fully-specified"]
@@ -69,16 +71,16 @@ pqc     = ["dep:ml-dsa"]
 es384   = ["dep:p384"]
 # ES512 credentials (COSE -36, ECDSA on P-521 with SHA-512).
 es512   = ["dep:p521"]
-# Ed448 credentials (COSE -8 with crv Ed448).
+# Ed448 credentials (COSE -53, RFC 9864).
 ed448   = ["dep:ed448-goldilocks"]
 # RS384 and RS512 credentials (COSE -258, -259, RSASSA-PKCS1-v1_5).
 rs384   = []
 rs512   = []
 # PS256, PS384 and PS512 credentials (COSE -37, -38, -39, RSASSA-PSS).
 rsa-pss = []
-# RFC 9864 fully-specified identifiers: ESP256 (-9) and Ed25519 (-19),
-# plus ESP384 (-51), ESP512 (-52) and Ed448 (-53) together with the
-# `es384`, `es512` and `ed448` features.
+# RFC 9864 fully-specified identifiers ESP256 (-9) and Ed25519 (-19),
+# plus ESP384 (-51) and ESP512 (-52) together with the `es384` and
+# `es512` features. Ed448 (-53) comes with `ed448` alone.
 fully-specified = []
 
 # `cfg(fuzzing)` (set by cargo-fuzz) exposes the parsers to the fuzz

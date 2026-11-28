@@ -184,7 +184,7 @@ and accepts it only after the relying party turns it on with the builder:
 |---|---|---|---|---|
 | ES384 | -35 | EC2, P-384 | `es384` | `allow_es384(true)` |
 | ES512 | -36 | EC2, P-521 | `es512` | `allow_es512(true)` |
-| EdDSA with Ed448 | -8 | OKP, crv Ed448 | `ed448` | `allow_ed448(true)` |
+| Ed448 | -53 | OKP, crv Ed448 | `ed448` | `allow_ed448(true)` |
 | RS384 | -258 | RSA, 2048-8192 bits | `rs384` | `allow_rs384(true)` |
 | RS512 | -259 | RSA, 2048-8192 bits | `rs512` | `allow_rs512(true)` |
 | PS256, PS384, PS512 | -37, -38, -39 | RSA, 2048-8192 bits | `rsa-pss` | `allow_rsa_pss(true)` |
@@ -192,7 +192,6 @@ and accepts it only after the relying party turns it on with the builder:
 | Ed25519 | -19 | OKP, crv Ed25519 | `fully-specified` | `allow_fully_specified(true)` |
 | ESP384 | -51 | EC2, P-384 | `fully-specified` + `es384` | both builders |
 | ESP512 | -52 | EC2, P-521 | `fully-specified` + `es512` | both builders |
-| Ed448 | -53 | OKP, crv Ed448 | `fully-specified` + `ed448` | both builders |
 
 ```rust,ignore
 // Cargo.toml: features = ["es384", "rsa-pss", "fully-specified"]
@@ -228,15 +227,13 @@ What each key and signature must look like:
   hash (32, 48 or 64 bytes, RFC 8230 §2). Other salt lengths fail.
 - The RFC 9864 identifiers verify exactly like their polymorphic
   counterparts: ESP256 like ES256, Ed25519 (-19) like EdDSA with
-  Ed25519, ESP384 like ES384, ESP512 like ES512, Ed448 (-53) like EdDSA
-  with Ed448.
+  Ed25519, ESP384 like ES384 and ESP512 like ES512.
 
-WebAuthn-3 §5.8.5 ties EdDSA (-8) to Ed25519; authenticators that
-follow it declare Ed448 keys as Ed448 (-53), which needs both
-`allow_ed448(true)` and `allow_fully_specified(true)`. `allow_ed448(true)`
-alone accepts Ed448 keys declared as EdDSA with crv Ed448, which COSE
-(RFC 9053) allows, and adds nothing to `pubKeyCredParams`, since -8 is
-already there for Ed25519.
+Ed448 has one identifier, Ed448 (-53, RFC 9864). WebAuthn-3 §5.8.5
+requires EdDSA (-8) keys to be Ed25519, so a -8 key with crv Ed448 is
+refused, as in 0.3.1, with every feature and builder. Since -53 has no
+polymorphic form for `fully-specified` to alias, the `ed448` feature and
+`allow_ed448(true)` alone offer and accept it.
 
 A build with a feature verifies that algorithm's credentials at sign-in
 whether or not the builder is on, as `pqc` does for ML-DSA. Without the
@@ -369,6 +366,9 @@ verify calls also run the C2SP Wycheproof vectors for RSASSA-PKCS1-v1_5
 (SHA-256, SHA-384, SHA-512), RSASSA-PSS (SHA-256, SHA-384, SHA-512 with
 matching salt; a salt of 0 must fail), ECDSA P-384 and P-521 with DER
 signatures and Ed448, and the NIST ACVP ML-DSA sigVer vectors.
+The Wycheproof files and the 8192-bit RSA test key are left out of the
+published crate to keep it small, so the test suite runs from a clone of
+this repository.
 
 ### Benchmarks
 

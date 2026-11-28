@@ -52,7 +52,7 @@ const ORDER: [(OptIn, i64); 18] = [
     (ES384 | FULLY_SPECIFIED, -51), // ESP384
     (ES512, -36),                   // ES512
     (ES512 | FULLY_SPECIFIED, -52), // ESP512
-    (ED448 | FULLY_SPECIFIED, -53), // Ed448
+    (ED448, -53),                   // Ed448
     (RS384, -258),                  // RS384
     (RS512, -259),                  // RS512
     (RSA_PSS, -37),                 // PS256

@@ -4,10 +4,11 @@
 //! Key layout (CBOR map, integer labels):
 //! ```text
 //!   1 (kty):  OKP=1, EC2=2, RSA=3, AKP=7
-//!   3 (alg):  ES256=-7, EdDSA=-8, RS256=-257, ML-DSA-44/65/87=-48/-49/-50,
-//!             ES384=-35, ES512=-36, RS384=-258, RS512=-259,
-//!             PS256/384/512=-37/-38/-39, and the RFC 9864 identifiers
-//!             ESP256=-9, Ed25519=-19, ESP384=-51, ESP512=-52, Ed448=-53
+//!   3 (alg):  ES256=-7, EdDSA=-8 (Ed25519 only), RS256=-257,
+//!             ML-DSA-44/65/87=-48/-49/-50, ES384=-35, ES512=-36,
+//!             RS384=-258, RS512=-259, PS256/384/512=-37/-38/-39, and the
+//!             RFC 9864 identifiers ESP256=-9, Ed25519=-19, ESP384=-51,
+//!             ESP512=-52, Ed448=-53
 //!   EC2 / OKP (RFC 9053):  -1 crv (P-256=1, P-384=2, P-521=3, Ed25519=6,
 //!                          Ed448=7), -2 x, -3 y (EC2 only)
 //!   RSA (RFC 8230):        -1 n (modulus), -2 e (public exponent)
@@ -64,7 +65,10 @@ pub(crate) const ALG_ED25519: i64 = -19;
 pub(crate) const ALG_ESP384: i64 = -51;
 #[cfg(all(feature = "fully-specified", feature = "es512"))]
 pub(crate) const ALG_ESP512: i64 = -52;
-#[cfg(all(feature = "fully-specified", feature = "ed448"))]
+// Ed448 (-53) is the only identifier WebAuthn allows for Ed448 keys
+// (WebAuthn-3 §5.8.5 ties EdDSA, -8, to Ed25519), so the `ed448` feature
+// alone provides it.
+#[cfg(feature = "ed448")]
 pub(crate) const ALG_ED448: i64 = -53;
 
 const KTY: i64 = 1;
@@ -138,12 +142,9 @@ pub(crate) enum CoseKey {
         key: Box<p521::ecdsa::VerifyingKey>,
         alg: i64,
     },
-    /// Ed448 (RFC 8032, empty context), declared as EdDSA (-8) or Ed448 (-53).
+    /// Ed448 (-53): RFC 8032 Ed448 with the empty context.
     #[cfg(feature = "ed448")]
-    Ed448 {
-        key: Box<ed448_goldilocks::VerifyingKey>,
-        alg: i64,
-    },
+    Ed448(Box<ed448_goldilocks::VerifyingKey>),
     /// RSASSA-PKCS1-v1_5 with SHA-384, 2048 to 8192 bit modulus.
     #[cfg(feature = "rs384")]
     Rs384(Box<rsa::pkcs1v15::VerifyingKey<sha2::Sha384>>),
@@ -333,19 +334,14 @@ impl CoseKey {
 
         match (kty, alg) {
             (KTY_EC2, ALG_ES256) => params.p256("ES256").map(Self::Es256),
-            (KTY_OKP, ALG_EDDSA) => match params.int(PARAM_1) {
-                Some(CRV_ED25519) => params.ed25519().map(Self::Ed25519),
-                // WebAuthn-3 §5.8.5 ties EdDSA to Ed25519; COSE (RFC 9053)
-                // also allows Ed448, which the `ed448` feature accepts.
-                #[cfg(feature = "ed448")]
-                Some(CRV_ED448) => params.ed448().map(|key| Self::Ed448 { key, alg }),
-                #[cfg(not(feature = "ed448"))]
-                _ => Err(Error::Cbor("cose: EdDSA expects crv=Ed25519".into())),
-                #[cfg(feature = "ed448")]
-                _ => Err(Error::Cbor(
-                    "cose: EdDSA expects crv=Ed25519 or crv=Ed448".into(),
-                )),
-            },
+            // WebAuthn-3 §5.8.5: EdDSA keys MUST use Ed25519, so an EdDSA key
+            // with crv Ed448 is refused here even with the `ed448` feature.
+            (KTY_OKP, ALG_EDDSA) => {
+                if params.int(PARAM_1) != Some(CRV_ED25519) {
+                    return Err(Error::Cbor("cose: EdDSA expects crv=Ed25519".into()));
+                }
+                params.ed25519().map(Self::Ed25519)
+            }
             (KTY_RSA, ALG_RS256) => {
                 rsa_key(params.bytes(PARAM_1, "n")?, params.bytes(PARAM_2, "e")?)
                     .map(|key| Self::Rs256(Box::new(key)))
@@ -372,12 +368,12 @@ impl CoseKey {
             (KTY_EC2, ALG_ES512) => params.p521("ES512").map(|key| Self::Es512 { key, alg }),
             #[cfg(all(feature = "fully-specified", feature = "es512"))]
             (KTY_EC2, ALG_ESP512) => params.p521("ESP512").map(|key| Self::Es512 { key, alg }),
-            #[cfg(all(feature = "fully-specified", feature = "ed448"))]
+            #[cfg(feature = "ed448")]
             (KTY_OKP, ALG_ED448) => {
                 if params.int(PARAM_1) != Some(CRV_ED448) {
                     return Err(Error::Cbor("cose: Ed448 expects crv=Ed448".into()));
                 }
-                params.ed448().map(|key| Self::Ed448 { key, alg })
+                params.ed448().map(Self::Ed448)
             }
             #[cfg(feature = "rs384")]
             (KTY_RSA, ALG_RS384) => params
@@ -421,7 +417,7 @@ impl CoseKey {
             #[cfg(feature = "es512")]
             Self::Es512 { alg, .. } => *alg,
             #[cfg(feature = "ed448")]
-            Self::Ed448 { alg, .. } => *alg,
+            Self::Ed448(_) => ALG_ED448,
             #[cfg(feature = "rs384")]
             Self::Rs384(_) => ALG_RS384,
             #[cfg(feature = "rs512")]
@@ -433,14 +429,6 @@ impl CoseKey {
             #[cfg(feature = "rsa-pss")]
             Self::Ps512(_) => ALG_PS512,
         }
-    }
-
-    /// `true` for an Ed448 key, which registration accepts only when the
-    /// relying party enabled Ed448: its `alg` may be EdDSA (-8), which the
-    /// default `pubKeyCredParams` already lists for Ed25519.
-    #[cfg(feature = "ed448")]
-    pub(crate) fn is_ed448(&self) -> bool {
-        matches!(self, Self::Ed448 { .. })
     }
 }
 
@@ -701,29 +689,34 @@ mod tests {
                 (int(-2), CborValue::Bytes(x)),
             ]
         };
-        let key = CoseKey::parse(&encode(entries(-8, 7, x.clone()))).unwrap();
-        assert!(key.is_ed448());
-        assert_eq!(key.alg(), -8);
+        assert_eq!(
+            CoseKey::parse(&encode(entries(-53, 7, x.clone())))
+                .unwrap()
+                .alg(),
+            -53
+        );
 
-        assert!(refusal(entries(-8, 7, x[..56].to_vec())).contains("57 bytes"));
-        assert!(refusal(entries(-8, 7, vec![0xFF; 57])).contains("invalid Ed448"));
+        assert!(refusal(entries(-53, 7, x[..56].to_vec())).contains("57 bytes"));
+        assert!(refusal(entries(-53, 7, vec![0xFF; 57])).contains("invalid Ed448"));
         // The identity point (x = 0, y = 1).
         let mut identity = vec![0u8; 57];
         identity[0] = 1;
-        assert!(refusal(entries(-8, 7, identity)).contains("invalid Ed448"));
+        assert!(refusal(entries(-53, 7, identity)).contains("invalid Ed448"));
         // Unused bits 448 to 454 set, and y = p (non-canonical).
         let mut unused_bits = x.clone();
         unused_bits[56] |= 0x01;
-        assert!(refusal(entries(-8, 7, unused_bits)).contains("invalid Ed448"));
+        assert!(refusal(entries(-53, 7, unused_bits)).contains("invalid Ed448"));
         let mut y_is_p = vec![0xFF; 57];
         y_is_p[28] = 0xFE;
         y_is_p[56] = 0;
         assert!(!ed448_canonical(y_is_p.as_slice().try_into().unwrap()));
         y_is_p[0] = 0xFE; // p - 1
         assert!(ed448_canonical(y_is_p.as_slice().try_into().unwrap()));
-        // An Ed448 key with crv Ed25519 is read as Ed25519 and refused.
+        // WebAuthn-3 §5.8.5: EdDSA (-8) keys must be Ed25519, so an Ed448
+        // key under -8 is refused, with crv Ed448 or crv Ed25519.
+        assert!(refusal(entries(-8, 7, x.clone())).contains("EdDSA expects crv=Ed25519"));
         assert!(refusal(entries(-8, 6, x.clone())).contains("32 bytes"));
-        assert!(refusal(entries(-8, 4, x)).contains("crv=Ed25519 or crv=Ed448"));
+        assert!(refusal(entries(-53, 6, x)).contains("Ed448 expects crv=Ed448"));
     }
 
     #[cfg(feature = "fully-specified")]
@@ -749,24 +742,5 @@ mod tests {
         };
         assert_eq!(CoseKey::parse(&encode(ed25519(6))).unwrap().alg(), -19);
         assert!(refusal(ed25519(7)).contains("Ed25519 expects crv=Ed25519"));
-    }
-
-    #[cfg(all(feature = "fully-specified", feature = "ed448"))]
-    #[test]
-    fn ed448_fully_specified_needs_crv_ed448() {
-        let sk = ed448_goldilocks::SigningKey::from(&ed448_goldilocks::SecretKey::from([7u8; 57]));
-        let entries = |crv: i64| {
-            vec![
-                (int(1), int(1)),
-                (int(3), int(-53)),
-                (int(-1), int(crv)),
-                (
-                    int(-2),
-                    CborValue::Bytes(sk.verifying_key().to_bytes().to_vec()),
-                ),
-            ]
-        };
-        assert_eq!(CoseKey::parse(&encode(entries(7))).unwrap().alg(), -53);
-        assert!(refusal(entries(6)).contains("Ed448 expects crv=Ed448"));
     }
 }

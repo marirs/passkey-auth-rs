@@ -113,9 +113,7 @@ impl CertKey {
             #[cfg(all(feature = "fully-specified", feature = "es512"))]
             (Self::P521(key), cose::ALG_ESP512) => CoseKey::Es512 { key, alg },
             #[cfg(feature = "ed448")]
-            (Self::Ed448(key), cose::ALG_EDDSA) => CoseKey::Ed448 { key, alg },
-            #[cfg(all(feature = "fully-specified", feature = "ed448"))]
-            (Self::Ed448(key), cose::ALG_ED448) => CoseKey::Ed448 { key, alg },
+            (Self::Ed448(key), cose::ALG_ED448) => CoseKey::Ed448(key),
             _ => return Ok(None),
         }))
     }

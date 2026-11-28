@@ -45,10 +45,7 @@ fn supported(name: &str) -> (bool, i64) {
     match name {
         "packed-es384" => (cfg!(feature = "es384"), -35),
         "packed-es512" => (cfg!(feature = "es512"), -36),
-        "packed-ed448" => (
-            cfg!(all(feature = "ed448", feature = "fully-specified")),
-            -53,
-        ),
+        "packed-ed448" => (cfg!(feature = "ed448"), -53),
         _ => (true, 0),
     }
 }

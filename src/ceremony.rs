@@ -241,15 +241,13 @@ impl Webauthn {
         self
     }
 
-    /// Builder: when `true`, registration accepts Ed448 credentials
-    /// declared as EdDSA (COSE -8 with `crv` Ed448, RFC 9053). Default
-    /// `false`. Needs the `ed448` feature.
+    /// Builder: when `true`, registration offers Ed448 (COSE -53, RFC 9864:
+    /// RFC 8032 Ed448 with the empty context) after the default algorithms
+    /// and accepts Ed448 credentials. Default `false`. Needs the `ed448`
+    /// feature.
     ///
-    /// EdDSA (-8) is already in the default `pubKeyCredParams` for
-    /// Ed25519, so this setting adds no entry there. WebAuthn-3 §5.8.5
-    /// limits -8 to Ed25519; authenticators that follow it declare Ed448
-    /// as Ed448 (-53), which `allow_fully_specified` together with
-    /// this setting offers.
+    /// -53 is the only identifier WebAuthn-3 §5.8.5 allows for Ed448: an
+    /// EdDSA (-8) key with `crv` Ed448 is refused whatever this setting.
     #[cfg(feature = "ed448")]
     #[must_use]
     pub fn allow_ed448(mut self, allow: bool) -> Self {
@@ -294,8 +292,8 @@ impl Webauthn {
     /// Builder: when `true`, registration also offers the RFC 9864
     /// fully-specified identifiers for the enabled curves and accepts
     /// credentials that use them: ESP256 (-9) and Ed25519 (-19) always,
-    /// ESP384 (-51) with `allow_es384`, ESP512 (-52) with
-    /// `allow_es512` and Ed448 (-53) with `allow_ed448`.
+    /// ESP384 (-51) with `allow_es384` and ESP512 (-52) with
+    /// `allow_es512`. Ed448 (-53) needs only `allow_ed448`.
     /// Each verifies exactly like its polymorphic counterpart. Default
     /// `false`. Needs the `fully-specified` feature.
     #[cfg(feature = "fully-specified")]
@@ -312,8 +310,8 @@ impl Webauthn {
     /// ML-DSA-87 lead it when `allow_ml_dsa` is on. The other
     /// optional algorithms follow it in this order: ESP256, Ed25519 (-19),
     /// ES384, ESP384, ES512, ESP512, Ed448 (-53), RS384, RS512, PS256,
-    /// PS384, PS512, each when its builder (and for the RFC 9864
-    /// identifiers `allow_fully_specified`) is on.
+    /// PS384, PS512, each when its builder (and for ESP256, Ed25519 (-19),
+    /// ESP384 and ESP512 `allow_fully_specified`) is on.
     #[must_use]
     pub fn allowed_algs(&self) -> &'static [i64] {
         alg_list::allowed(self.opt_in())
@@ -343,17 +341,6 @@ impl Webauthn {
             .iter()
             .filter(|(on, _)| *on)
             .fold(0, |opt, (_, bit)| opt | bit)
-    }
-
-    /// `true` when registration accepts `key`: its declared `alg` is in
-    /// [`Self::allowed_algs`], and an Ed448 key needs
-    /// `allow_ed448` even when declared as EdDSA (-8).
-    fn accepts(&self, key: &CoseKey) -> bool {
-        #[cfg(feature = "ed448")]
-        if key.is_ed448() && !self.ed448 {
-            return false;
-        }
-        self.allowed_algs().contains(&key.alg())
     }
 
     /// Builder: when `true`, response-side wire fields are decoded
@@ -593,7 +580,7 @@ impl Webauthn {
         // key for any algorithm our COSE parser supports, bypassing the
         // RP's algorithm policy. `allowed_algs` also built the challenge,
         // so the advertise side and the enforce side cannot drift.
-        if !self.accepts(&cose) {
+        if !self.allowed_algs().contains(&cose.alg()) {
             return Err(Error::UnsupportedAlg(cose.alg()));
         }
 
