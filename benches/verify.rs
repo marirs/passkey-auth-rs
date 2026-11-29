@@ -2,7 +2,7 @@
 //! through the public `Webauthn` API.
 //!
 //! ```text
-//! cargo bench --bench verify --features pqc
+//! cargo bench --bench verify --all-features
 //! ```
 
 #[path = "../tests/support/mod.rs"]
@@ -11,13 +11,10 @@ mod support;
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use passkey_auth::Webauthn;
-use support::{Alg, Authenticator, ORIGIN, RP_ID};
+use support::{Alg, Authenticator, webauthn_all};
 
 fn verify(c: &mut Criterion) {
-    let wa = Webauthn::new(RP_ID, "Example", ORIGIN);
-    #[cfg(feature = "pqc")]
-    let wa = wa.allow_ml_dsa(true);
+    let wa = webauthn_all();
     for alg in Alg::all() {
         let mut authenticator = Authenticator::new(alg, 7);
 

@@ -1,5 +1,61 @@
 # Changelog
 
+## 0.3.2 - 2026-11-29
+
+### Added
+
+- Optional credential algorithms, each behind a Cargo feature and a
+  `Webauthn` builder. Registration offers and accepts an algorithm only
+  when its builder is on; a build with the feature verifies its
+  credentials at sign-in either way, as `pqc` does for ML-DSA.
+  - ES384 (COSE -35, P-384): feature `es384`, `allow_es384`.
+  - ES512 (COSE -36, P-521): feature `es512`, `allow_es512`.
+  - Ed448 (COSE -53, RFC 9864): feature `ed448`, `allow_ed448`. An
+    EdDSA (-8) key with crv Ed448 is still refused, as WebAuthn-3 §5.8.5
+    requires -8 keys to be Ed25519.
+  - RS384 (COSE -258) and RS512 (COSE -259), 2048-8192 bit moduli:
+    features `rs384` and `rs512`, `allow_rs384` and `allow_rs512`.
+  - PS256, PS384 and PS512 (COSE -37, -38, -39; RSASSA-PSS with MGF1
+    over the same hash and a salt as long as the hash), 2048-8192 bit
+    moduli: feature `rsa-pss`, `allow_rsa_pss`.
+  - The RFC 9864 fully-specified identifiers ESP256 (-9), Ed25519 (-19),
+    ESP384 (-51) and ESP512 (-52), verified like ES256, EdDSA with
+    Ed25519, ES384 and ES512: feature `fully-specified`,
+    `allow_fully_specified`. ESP384 and ESP512 also need their curve's
+    feature and builder.
+- Opted-in algorithms follow ES256, EdDSA and RS256 in
+  `pubKeyCredParams`; ML-DSA still leads when enabled.
+- `packed` attestation with `x5c` verifies P-384, P-521 and Ed448 leaf
+  certificates and RSA leaf certificates with RS384, RS512 and
+  PS256/384/512 when those features are on. The statement's `alg` must
+  belong to the certificate key.
+- Known-answer tests: the WebAuthn Level 3 §16 test vectors, and the
+  C2SP Wycheproof vectors for ECDSA P-384 and P-521, Ed448,
+  RSASSA-PKCS1-v1_5 with SHA-384 and SHA-512 and RSASSA-PSS.
+- The fuzz targets build with every feature, with seeds for the new key
+  types.
+- The published crate leaves out the Wycheproof vectors and the 8192-bit
+  RSA test key (`Cargo.toml` `exclude`). The tests that read them run from
+  the repository.
+
+### Security
+
+- The challenge in `clientDataJSON` is compared in constant time.
+- The README and the ceremony state documentation state that a state is
+  used once and removed from the store, and that credential IDs are stored
+  under a unique key.
+- The CI workflow runs with read-only repository permissions and its
+  actions are pinned to commit hashes.
+- Dependency advisories were checked with `cargo audit` and
+  `cargo deny check advisories`; none apply.
+
+### Unchanged
+
+- Without new features or builders, `pubKeyCredParams` is ES256, EdDSA,
+  RS256 and every response verifies as in 0.3.1. RS256 keeps its
+  2048-4096 bit bound. No new dependency is compiled unless its feature
+  is on, and the MSRV stays 1.89 with every feature.
+
 ## 0.3.1 - 2026-11-28
 
 ### Added

@@ -22,7 +22,8 @@
 //! - **`packed` with `x5c`** (full cert chain) - `attStmt = { alg, sig, x5c }`.
 //!   The signature is over `authData || cdjHash` using the
 //!   public key of the **leaf cert** in `x5c` (ES256 with a P-256
-//!   cert, RS256 with an RSA cert). We parse the leaf, check the
+//!   cert, RS256 with an RSA cert; the optional algorithm features add
+//!   P-384, P-521 and Ed448 certs and the other RSA algorithms). We parse the leaf, check the
 //!   WebAuthn-3 §8.2.1 certificate requirements, verify the signature,
 //!   and (if the cert carries the FIDO AAGUID extension) verify that
 //!   AAGUID matches `authData`.
@@ -42,10 +43,10 @@
 
 use crate::auth_data::AuthenticatorData;
 use crate::cbor::{self, Value};
-use crate::cose::{ALG_ES256, CoseKey};
+use crate::cose::CoseKey;
 use crate::crypto;
 use crate::error::{Error, Result};
-use crate::x509::AttestationCert;
+use crate::x509::{AttestationCert, CertKey};
 
 /// A decoded attestationObject, borrowing from the input bytes.
 #[derive(Debug)]
@@ -204,23 +205,28 @@ fn verify_packed(
                 .next()
                 .and_then(|cert| cert.as_bytes())
                 .ok_or_else(|| Error::Cbor("packed (x5c): empty cert chain".into()))?;
-            let leaf = AttestationCert::from_der(leaf_der)?;
-            if let Some(violation) = leaf.packed_violation {
+            // `alg` names the algorithm of the cert key: ES256 for a P-256
+            // cert, RS256 for an RSA cert, and with the optional features
+            // ES384, ES512, Ed448, RS384, RS512, PS256-PS512 or an RFC 9864
+            // identifier. An `alg` that does not belong to the cert key is
+            // refused rather than verified with another algorithm.
+            let AttestationCert {
+                key,
+                aaguid,
+                packed_violation,
+            } = AttestationCert::from_der(leaf_der)?;
+            if let Some(violation) = packed_violation {
                 return Err(Error::Cbor(format!("packed (x5c): {violation}")));
             }
-            // `alg` names the algorithm of the cert key: ES256 for a P-256
-            // cert, RS256 for an RSA cert. Anything else is refused rather
-            // than verified with the wrong algorithm.
-            if alg != leaf.key.alg() {
+            let Some(key) = key.verifier(alg)? else {
                 return Err(Error::Cbor(format!(
                     "packed (x5c): alg {alg} does not match the certificate key"
                 )));
-            }
+            };
 
             // If the cert carries the FIDO AAGUID extension, it MUST
             // match the AAGUID inside authData (spec WebAuthn-3 §8.2).
-            if let (Some(cert_aaguid), Some(attested)) =
-                (leaf.aaguid, att.auth_data.attested.as_ref())
+            if let (Some(cert_aaguid), Some(attested)) = (aaguid, att.auth_data.attested.as_ref())
                 && &cert_aaguid != attested.aaguid
             {
                 return Err(Error::Cbor(
@@ -228,7 +234,7 @@ fn verify_packed(
                 ));
             }
 
-            crypto::verify(&leaf.key, &msg, sig)
+            crypto::verify(&key, &msg, sig)
         }
     }
 }
@@ -261,12 +267,11 @@ fn verify_fido_u2f(
             "fido-u2f: x5c must hold exactly one certificate".into(),
         ));
     };
-    let leaf = AttestationCert::from_der(leaf_der)?;
-    if leaf.key.alg() != ALG_ES256 {
+    let CertKey::P256(cert_key) = AttestationCert::from_der(leaf_der)?.key else {
         return Err(Error::Cbor(
             "fido-u2f: certificate key must be P-256".into(),
         ));
-    }
+    };
 
     let attested =
         att.auth_data.attested.as_ref().ok_or_else(|| {
@@ -283,5 +288,5 @@ fn verify_fido_u2f(
         attested.credential_id,
         point.as_bytes(),
     ];
-    crypto::verify(&leaf.key, &pre_image, sig)
+    crypto::verify(&CoseKey::Es256(cert_key), &pre_image, sig)
 }

@@ -5,12 +5,11 @@ use std::borrow::Cow;
 
 use sha2::{Digest, Sha256};
 
+use crate::alg_list::{self, OptIn};
 use crate::attestation::ParsedAttestation;
 use crate::auth_data::AuthenticatorData;
 use crate::client_data::{self, TYPE_AUTHENTICATE, TYPE_REGISTER};
-use crate::cose::{ALG_EDDSA, ALG_ES256, ALG_RS256, CoseKey};
-#[cfg(feature = "pqc")]
-use crate::cose::{ALG_ML_DSA_44, ALG_ML_DSA_65, ALG_ML_DSA_87};
+use crate::cose::CoseKey;
 use crate::crypto;
 use crate::error::{Error, Result};
 use crate::types::{
@@ -26,34 +25,20 @@ const CEREMONY_TIMEOUT_MS: u32 = 60_000;
 /// Longest credential ID WebAuthn-3 §7.1 step 26 accepts.
 const MAX_CREDENTIAL_ID_LEN: usize = 1023;
 
-/// Algorithms this crate accepts on a registered credential, in
-/// most-preferred order (WebAuthn-3 §5.4.3: the RP advertises a preference;
-/// the authenticator picks one of the listed values).
-///
-/// [`Webauthn::allowed_algs`] picks the list, and two places must agree on it:
-///   1. `start_registration` advertises it in `pubKeyCredParams`.
-///   2. `finish_registration` enforces (WebAuthn-3 §7.1 step 19) that the
-///      returned credential uses one of the advertised algorithms, so a
-///      hostile or buggy authenticator cannot register a key for any
-///      algorithm the COSE parser happens to support.
-///
-/// ES256 leads because every passkey-class authenticator implements it.
-/// EdDSA covers authenticators that prefer Ed25519, RS256 covers Windows
-/// Hello and TPM-backed keys.
-const CLASSICAL_ALGS: &[i64] = &[ALG_ES256, ALG_EDDSA, ALG_RS256];
-
-/// [`CLASSICAL_ALGS`] with ML-DSA ahead of them, used when the relying
-/// party calls [`Webauthn::allow_ml_dsa`]. Authenticators without ML-DSA
-/// pick a classical algorithm further down the list.
-#[cfg(feature = "pqc")]
-const ML_DSA_ALGS: &[i64] = &[
-    ALG_ML_DSA_44,
-    ALG_ML_DSA_65,
-    ALG_ML_DSA_87,
-    ALG_ES256,
-    ALG_EDDSA,
-    ALG_RS256,
-];
+// Algorithms this crate accepts on a registered credential come from
+// `Webauthn::allowed_algs`, in most-preferred order (WebAuthn-3 §5.4.3:
+// the RP advertises a preference; the authenticator picks one of the
+// listed values). Two places must agree on the list:
+//   1. `start_registration` advertises it in `pubKeyCredParams`.
+//   2. `finish_registration` enforces (WebAuthn-3 §7.1 step 19) that the
+//      returned credential uses one of the advertised algorithms, so a
+//      hostile or buggy authenticator cannot register a key for any
+//      algorithm the COSE parser happens to support.
+//
+// By default the list is ES256, EdDSA, RS256: ES256 leads because every
+// passkey-class authenticator implements it, EdDSA covers authenticators
+// that prefer Ed25519, RS256 covers Windows Hello and TPM-backed keys. The
+// `allow_*` builders add the optional algorithms (see `alg_list`).
 
 /// Hard ceiling on how old a ceremony state may be when `finish_*` is
 /// called. Slightly larger than `CEREMONY_TIMEOUT_MS` (which is what
@@ -142,6 +127,23 @@ pub struct Webauthn {
     /// are accepted at registration.
     #[cfg(feature = "pqc")]
     ml_dsa: bool,
+    /// When `true`, ES384 (and ESP384 with `fully_specified`) is offered
+    /// and accepted at registration. The other optional groups below work
+    /// the same way.
+    #[cfg(feature = "es384")]
+    es384: bool,
+    #[cfg(feature = "es512")]
+    es512: bool,
+    #[cfg(feature = "ed448")]
+    ed448: bool,
+    #[cfg(feature = "rs384")]
+    rs384: bool,
+    #[cfg(feature = "rs512")]
+    rs512: bool,
+    #[cfg(feature = "rsa-pss")]
+    rsa_pss: bool,
+    #[cfg(feature = "fully-specified")]
+    fully_specified: bool,
 }
 
 impl Webauthn {
@@ -184,6 +186,20 @@ impl Webauthn {
             require_user_handle: false,
             #[cfg(feature = "pqc")]
             ml_dsa: false,
+            #[cfg(feature = "es384")]
+            es384: false,
+            #[cfg(feature = "es512")]
+            es512: false,
+            #[cfg(feature = "ed448")]
+            ed448: false,
+            #[cfg(feature = "rs384")]
+            rs384: false,
+            #[cfg(feature = "rs512")]
+            rs512: false,
+            #[cfg(feature = "rsa-pss")]
+            rsa_pss: false,
+            #[cfg(feature = "fully-specified")]
+            fully_specified: false,
         }
     }
 
@@ -201,15 +217,130 @@ impl Webauthn {
         self
     }
 
+    /// Builder: when `true`, registration offers ES384 (COSE -35, ECDSA on
+    /// P-384 with SHA-384) after the default algorithms and accepts ES384
+    /// credentials. Default `false`. Needs the `es384` feature.
+    ///
+    /// Authentication with an ES384 credential works whenever the `es384`
+    /// feature is compiled in, whatever this setting. The same holds for
+    /// every other `allow_*` builder and its feature.
+    #[cfg(feature = "es384")]
+    #[must_use]
+    pub fn allow_es384(mut self, allow: bool) -> Self {
+        self.es384 = allow;
+        self
+    }
+
+    /// Builder: when `true`, registration offers ES512 (COSE -36, ECDSA on
+    /// P-521 with SHA-512) after the default algorithms and accepts ES512
+    /// credentials. Default `false`. Needs the `es512` feature.
+    #[cfg(feature = "es512")]
+    #[must_use]
+    pub fn allow_es512(mut self, allow: bool) -> Self {
+        self.es512 = allow;
+        self
+    }
+
+    /// Builder: when `true`, registration offers Ed448 (COSE -53, RFC 9864:
+    /// RFC 8032 Ed448 with the empty context) after the default algorithms
+    /// and accepts Ed448 credentials. Default `false`. Needs the `ed448`
+    /// feature.
+    ///
+    /// -53 is the only identifier WebAuthn-3 §5.8.5 allows for Ed448: an
+    /// EdDSA (-8) key with `crv` Ed448 is refused whatever this setting.
+    #[cfg(feature = "ed448")]
+    #[must_use]
+    pub fn allow_ed448(mut self, allow: bool) -> Self {
+        self.ed448 = allow;
+        self
+    }
+
+    /// Builder: when `true`, registration offers RS384 (COSE -258,
+    /// RSASSA-PKCS1-v1_5 with SHA-384) after the default algorithms and
+    /// accepts RS384 credentials with a 2048 to 8192 bit modulus. Default
+    /// `false`. Needs the `rs384` feature.
+    #[cfg(feature = "rs384")]
+    #[must_use]
+    pub fn allow_rs384(mut self, allow: bool) -> Self {
+        self.rs384 = allow;
+        self
+    }
+
+    /// Builder: when `true`, registration offers RS512 (COSE -259,
+    /// RSASSA-PKCS1-v1_5 with SHA-512) after the default algorithms and
+    /// accepts RS512 credentials with a 2048 to 8192 bit modulus. Default
+    /// `false`. Needs the `rs512` feature.
+    #[cfg(feature = "rs512")]
+    #[must_use]
+    pub fn allow_rs512(mut self, allow: bool) -> Self {
+        self.rs512 = allow;
+        self
+    }
+
+    /// Builder: when `true`, registration offers PS256, PS384 and PS512
+    /// (COSE -37, -38, -39: RSASSA-PSS with MGF1 over the same hash and a
+    /// salt as long as the hash, RFC 8230) after the default algorithms
+    /// and accepts those credentials with a 2048 to 8192 bit modulus.
+    /// Default `false`. Needs the `rsa-pss` feature.
+    #[cfg(feature = "rsa-pss")]
+    #[must_use]
+    pub fn allow_rsa_pss(mut self, allow: bool) -> Self {
+        self.rsa_pss = allow;
+        self
+    }
+
+    /// Builder: when `true`, registration also offers the RFC 9864
+    /// fully-specified identifiers for the enabled curves and accepts
+    /// credentials that use them: ESP256 (-9) and Ed25519 (-19) always,
+    /// ESP384 (-51) with `allow_es384` and ESP512 (-52) with
+    /// `allow_es512`. Ed448 (-53) needs only `allow_ed448`.
+    /// Each verifies exactly like its polymorphic counterpart. Default
+    /// `false`. Needs the `fully-specified` feature.
+    #[cfg(feature = "fully-specified")]
+    #[must_use]
+    pub fn allow_fully_specified(mut self, allow: bool) -> Self {
+        self.fully_specified = allow;
+        self
+    }
+
     /// COSE algorithms offered in `pubKeyCredParams` and accepted at
     /// registration, most preferred first.
+    ///
+    /// The default list is ES256, EdDSA, RS256. ML-DSA-44, ML-DSA-65 and
+    /// ML-DSA-87 lead it when `allow_ml_dsa` is on. The other
+    /// optional algorithms follow it in this order: ESP256, Ed25519 (-19),
+    /// ES384, ESP384, ES512, ESP512, Ed448 (-53), RS384, RS512, PS256,
+    /// PS384, PS512, each when its builder (and for ESP256, Ed25519 (-19),
+    /// ESP384 and ESP512 `allow_fully_specified`) is on.
     #[must_use]
     pub fn allowed_algs(&self) -> &'static [i64] {
-        #[cfg(feature = "pqc")]
-        if self.ml_dsa {
-            return ML_DSA_ALGS;
-        }
-        CLASSICAL_ALGS
+        alg_list::allowed(self.opt_in())
+    }
+
+    /// The opt-in groups this instance turned on.
+    fn opt_in(&self) -> OptIn {
+        let groups: &[(bool, OptIn)] = &[
+            #[cfg(feature = "pqc")]
+            (self.ml_dsa, alg_list::ML_DSA),
+            #[cfg(feature = "es384")]
+            (self.es384, alg_list::ES384),
+            #[cfg(feature = "es512")]
+            (self.es512, alg_list::ES512),
+            #[cfg(feature = "ed448")]
+            (self.ed448, alg_list::ED448),
+            #[cfg(feature = "rs384")]
+            (self.rs384, alg_list::RS384),
+            #[cfg(feature = "rs512")]
+            (self.rs512, alg_list::RS512),
+            #[cfg(feature = "rsa-pss")]
+            (self.rsa_pss, alg_list::RSA_PSS),
+            #[cfg(feature = "fully-specified")]
+            (self.fully_specified, alg_list::FULLY_SPECIFIED),
+        ];
+        groups
+            .iter()
+            .filter(|(on, _)| *on)
+            .fold(0, |opt, (_, bit)| opt | bit)
     }
 
     /// Builder: when `true`, response-side wire fields are decoded
@@ -803,7 +934,7 @@ mod tests {
         let (chal, _) = wa.start_registration(b"u", "u", "U", &[]);
         let advertised: Vec<i64> = chal.pub_key_cred_params.iter().map(|p| p.alg).collect();
         assert_eq!(advertised, wa.allowed_algs());
-        assert_eq!(advertised, [ALG_ES256, ALG_EDDSA, ALG_RS256]);
+        assert_eq!(advertised, [-7, -8, -257]);
     }
 
     #[test]

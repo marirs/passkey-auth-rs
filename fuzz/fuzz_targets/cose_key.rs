@@ -1,4 +1,5 @@
-//! COSE_Key parser for every supported key type, including RSA and ML-DSA.
+//! COSE_Key parser for every supported key type, with every optional
+//! algorithm feature on.
 //! Errors are the expected outcome for most inputs and are discarded; a
 //! panic, abort or hang is a finding.
 

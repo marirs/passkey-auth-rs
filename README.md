@@ -26,7 +26,15 @@ With ML-DSA (post-quantum) credentials:
 passkey-auth = { version = "0.3", features = ["pqc"] }
 ```
 
-MSRV: **Rust 1.89** (edition 2024).
+The other optional algorithms have their own features (see
+[Optional algorithms](#optional-algorithms)):
+
+```toml
+[dependencies]
+passkey-auth = { version = "0.3.2", features = ["es384", "rsa-pss", "fully-specified"] }
+```
+
+MSRV: **Rust 1.89** (edition 2024), with every feature.
 
 ## Why this exists
 
@@ -35,20 +43,19 @@ runs on RustCrypto as well (0.5 and earlier needed `openssl`), so both
 crates build without a C toolchain. This crate stays small and covers
 the passkey ceremonies only; it adds ML-DSA (post-quantum) credentials
 and parses with its own borrowing CBOR decoder. Pick `webauthn-rs` when
-you need attestation policy against the FIDO Metadata Service or the
-wider algorithm set.
+you need attestation policy against the FIDO Metadata Service.
 
 Compared with `webauthn-rs` 0.6.2 (November 2026):
 
 | Concern                 | This crate (0.3)                                                       | webauthn-rs 0.6.2                                          |
 |-------------------------|------------------------------------------------------------------------|------------------------------------------------------------|
-| Crypto backend          | RustCrypto (`p256`, `ed25519-dalek`, `rsa`, `sha2`), no openssl        | RustCrypto through `crypto-glue`, no openssl               |
-| Signature algorithms    | ES256, EdDSA, RS256                                                    | ES256, ES384, ES512, EdDSA, RS256/384/512, PS256/384/512   |
+| Crypto backend          | RustCrypto (`p256`, `ed25519-dalek`, `rsa`, `sha2`; `p384`, `p521`, `ed448-goldilocks` with their features), no openssl | RustCrypto through `crypto-glue`, no openssl               |
+| Signature algorithms    | ES256, EdDSA, RS256; ES384, ES512, Ed448, RS384, RS512, PS256/384/512 and the RFC 9864 identifiers with opt-in features | ES256, ES384, ES512, EdDSA, RS256/384/512, PS256/384/512   |
 | ML-DSA (post-quantum)   | ML-DSA-44, -65, -87 with the `pqc` feature (RustCrypto `ml-dsa`)       | not supported                                              |
 | CBOR                    | built-in borrowing decoder                                             | `serde_cbor_2`                                             |
 | Attestation             | x5c signature verified; root not validated, no FIDO MDS                | full X.509 chain, attestation CA lists, FIDO MDS (`fido-mds`) |
 | Backup flags (BE/BS)    | stored; a changed BE is refused                                        | stored; a changed BE is refused, with an opt-in upgrade to eligible |
-| Dependencies (normal)   | 123 crates (129 with `pqc`)                                            | 227 crates                                                 |
+| Dependencies (normal)   | 123 crates (129 with `pqc`, 137 with every feature)                     | 227 crates                                                 |
 | MSRV                    | 1.89                                                                   | 1.89                                                       |
 | Licence                 | MIT OR Apache-2.0                                                      | MPL-2.0                                                    |
 
@@ -63,12 +70,13 @@ Dependency counts are `cargo tree -e normal` with default features.
   - **ES256** (-7, P-256 ECDSA)
   - **EdDSA** (-8, Ed25519)
   - **RS256** (-257, RSASSA-PKCS1-v1_5 with SHA-256; Windows Hello and TPM keys). Moduli outside 2048-4096 bits and public exponents that are even, below 3 or above 2^32 - 1 are refused.
+  - The [optional algorithms](#optional-algorithms) (ES384, ES512, Ed448, RS384, RS512, PS256, PS384, PS512 and the RFC 9864 fully-specified identifiers), each with its feature and builder, after the three above.
 
   The credential's alg is enforced at registration against the advertised list (WebAuthn-3 §7.1 step 19); `Webauthn::allowed_algs` returns it.
 - Attestation formats:
   - `none` (fully)
   - `packed` self-attestation (no cert chain), for every algorithm above
-  - `packed` with `x5c` cert chain, ES256 (P-256 cert) or RS256 (RSA cert): cert sig and the WebAuthn-3 §8.2.1 certificate requirements verified; chain NOT validated to a root
+  - `packed` with `x5c` cert chain, ES256 (P-256 cert) or RS256 (RSA cert), and with the optional features ES384 (P-384 cert), ES512 (P-521 cert), Ed448 (Ed448 cert), RS384, RS512 and PS256/384/512 (RSA cert) and the RFC 9864 identifiers of those curves: cert sig and the WebAuthn-3 §8.2.1 certificate requirements verified; chain NOT validated to a root
   - `fido-u2f` (legacy Yubikeys; exactly one P-256 cert; cert sig verified, chain NOT validated)
 - Replay protection via the authenticator counter
 - Backup flags: BS (backed up) without BE (backup eligible) is refused in both ceremonies. The credential stores BE and BS; an assertion whose BE differs from the stored BE is refused (WebAuthn-3 §7.2 step 17), and the new BS is returned for the caller to store
@@ -165,8 +173,77 @@ context string, as RFC 9964 requires. A build with the `pqc` feature
 verifies ML-DSA credentials at sign-in whether or not `allow_ml_dsa`
 is set; without the feature they fail with `Error::UnsupportedAlg`.
 
-Without the feature the crate verifies ES256, EdDSA and RS256 only and
-does not compile `ml-dsa`.
+Without the feature the crate does not compile `ml-dsa`.
+
+### Optional algorithms
+
+Each optional algorithm needs its Cargo feature, and registration offers
+and accepts it only after the relying party turns it on with the builder:
+
+| Algorithm | COSE alg | Key | Feature | Builder |
+|---|---|---|---|---|
+| ES384 | -35 | EC2, P-384 | `es384` | `allow_es384(true)` |
+| ES512 | -36 | EC2, P-521 | `es512` | `allow_es512(true)` |
+| Ed448 | -53 | OKP, crv Ed448 | `ed448` | `allow_ed448(true)` |
+| RS384 | -258 | RSA, 2048-8192 bits | `rs384` | `allow_rs384(true)` |
+| RS512 | -259 | RSA, 2048-8192 bits | `rs512` | `allow_rs512(true)` |
+| PS256, PS384, PS512 | -37, -38, -39 | RSA, 2048-8192 bits | `rsa-pss` | `allow_rsa_pss(true)` |
+| ESP256 | -9 | EC2, P-256 | `fully-specified` | `allow_fully_specified(true)` |
+| Ed25519 | -19 | OKP, crv Ed25519 | `fully-specified` | `allow_fully_specified(true)` |
+| ESP384 | -51 | EC2, P-384 | `fully-specified` + `es384` | both builders |
+| ESP512 | -52 | EC2, P-521 | `fully-specified` + `es512` | both builders |
+
+```rust,ignore
+// Cargo.toml: features = ["es384", "rsa-pss", "fully-specified"]
+let wa = Webauthn::new("example.com", "Example", "https://example.com")
+    .allow_es384(true)
+    .allow_rsa_pss(true)
+    .allow_fully_specified(true);
+// pubKeyCredParams: ES256, EdDSA, RS256, ESP256, Ed25519, ES384, ESP384,
+//                   PS256, PS384, PS512
+```
+
+The default list stays first, so an authenticator that implements
+ES256, EdDSA or RS256 picks the same algorithm as before. The optional
+algorithms follow in the order ESP256, Ed25519, ES384, ESP384, ES512,
+ESP512, Ed448, RS384, RS512, PS256, PS384, PS512. Without any `allow_*`
+call the list is ES256, EdDSA, RS256, as in 0.3.1.
+
+What each key and signature must look like:
+
+- A key verifies only with the algorithm it declares. A `crv` that does
+  not belong to the `alg` (a P-384 key declared ES256, an Ed25519 key
+  declared Ed448) is refused at registration.
+- EC2 keys carry both coordinates at the full field size (48 bytes for
+  P-384, 66 for P-521). Compressed points, points off the curve and the
+  point at infinity are refused. ECDSA signatures are DER, as for ES256.
+- Ed448 keys are 57 bytes and signatures 114 bytes, with the empty
+  context string (RFC 8032 Ed448, RFC 9053). Keys off the curve, the
+  identity and keys with a small-order component are refused.
+- RS384, RS512 and PS256/384/512 accept moduli of 2048 to 8192 bits.
+  RS256 keeps its 2048-4096 bound. The public exponent rules are those
+  of RS256.
+- PSS uses MGF1 with the signature's hash and a salt as long as the
+  hash (32, 48 or 64 bytes, RFC 8230 §2). Other salt lengths fail.
+- The RFC 9864 identifiers verify exactly like their polymorphic
+  counterparts: ESP256 like ES256, Ed25519 (-19) like EdDSA with
+  Ed25519, ESP384 like ES384 and ESP512 like ES512.
+
+Ed448 has one identifier, Ed448 (-53, RFC 9864). WebAuthn-3 §5.8.5
+requires EdDSA (-8) keys to be Ed25519, so a -8 key with crv Ed448 is
+refused, as in 0.3.1, with every feature and builder. Since -53 has no
+polymorphic form for `fully-specified` to alias, the `ed448` feature and
+`allow_ed448(true)` alone offer and accept it.
+
+A build with a feature verifies that algorithm's credentials at sign-in
+whether or not the builder is on, as `pqc` does for ML-DSA. Without the
+feature they fail with `Error::UnsupportedAlg` and the dependency
+(`p384`, `p521`, `ed448-goldilocks`) is not compiled. The RSA and
+fully-specified features add no dependency.
+
+The `ed448` feature uses `ed448-goldilocks` 0.14.0-pre.15 from the
+RustCrypto `elliptic-curves` repository. That line has only
+pre-releases, so the dependency is pinned to that exact version.
 
 ### Stored credentials
 
@@ -216,6 +293,18 @@ assert_eq!(rp.as_str(), "example.com");
 
 `RpId::new` itself stores its input verbatim — pass a bare hostname
 or call `try_from_url` first.
+
+### Storing ceremony state and credentials
+
+Keep each `RegistrationState` and `AuthenticationState` on the server and
+use it once: remove it from the store when `finish_*` is called, whether
+the call succeeds or fails. A state that stays in the store lets a captured
+response be replayed until the state expires after 300 seconds, and the
+counter check does not catch a replay for a credential whose counter stays
+at 0. Store the credential ID under a unique key: `finish_registration`
+does not know the credentials you already hold, so registering an ID that
+exists would otherwise overwrite another user's credential. Pass the
+existing IDs to `start_registration` as `existing` too.
 
 ### Client-side encoding
 
@@ -273,7 +362,7 @@ wiring the crate into your own server, not as copy-paste starters.
 
 ```bash
 cargo test                      # unit, integration and doc tests
-cargo test --all-features       # the same with ML-DSA
+cargo test --all-features       # the same with every optional algorithm
 cargo clippy --all-targets --all-features -- -D warnings
 cargo fmt --all -- --check
 ```
@@ -281,14 +370,22 @@ cargo fmt --all -- --check
 The integration tests cover every algorithm and backup-flag combination
 (`tests/conformance.rs`), responses recorded from real authenticators
 (`tests/interop.rs`, from the py_webauthn test suite), and credentials
-stored by 0.1.3 (`tests/compat_0_1_3.rs`). The RS256 and ML-DSA verify
-calls also run the C2SP Wycheproof RSASSA-PKCS1-v1_5 vectors and the
-NIST ACVP ML-DSA sigVer vectors.
+stored by 0.1.3 (`tests/compat_0_1_3.rs`), and the WebAuthn Level 3 §16
+test vectors for ES256, ES384, ES512, RS256, Ed25519 and Ed448
+(`tests/webauthn_l3_vectors.rs`). `tests/algorithms.rs` covers the
+opt-in rules, key and signature checks of the optional algorithms. The
+verify calls also run the C2SP Wycheproof vectors for RSASSA-PKCS1-v1_5
+(SHA-256, SHA-384, SHA-512), RSASSA-PSS (SHA-256, SHA-384, SHA-512 with
+matching salt; a salt of 0 must fail), ECDSA P-384 and P-521 with DER
+signatures and Ed448, and the NIST ACVP ML-DSA sigVer vectors.
+The Wycheproof files and the 8192-bit RSA test key are left out of the
+published crate to keep it small, so the test suite runs from a clone of
+this repository.
 
 ### Benchmarks
 
 ```bash
-cargo bench --bench verify --features pqc               # finish_registration / finish_authentication per algorithm
+cargo bench --bench verify --all-features              # finish_registration / finish_authentication per algorithm
 RUSTFLAGS="--cfg fuzzing" cargo bench --bench parsers  # CBOR, authenticator data, COSE_Key, clientDataJSON
 cargo test --all-features --test alloc_count -- --nocapture   # heap allocations per verify path
 ```

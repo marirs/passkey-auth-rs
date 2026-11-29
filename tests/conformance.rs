@@ -1,6 +1,6 @@
 //! WebAuthn Level 3 conformance tests, run for every signature algorithm
-//! the build supports (ES256, EdDSA, RS256, and ML-DSA-44/65/87 with the
-//! `pqc` feature) and for every backup-flag combination.
+//! the build supports (ES256, EdDSA, RS256, and the optional algorithms
+//! with their features) and for every backup-flag combination.
 
 mod support;
 
@@ -11,10 +11,7 @@ use passkey_auth::{Error, PasskeyCredential, Webauthn};
 use support::*;
 
 fn webauthn() -> Webauthn {
-    let wa = Webauthn::new(RP_ID, "Example", ORIGIN);
-    #[cfg(feature = "pqc")]
-    let wa = wa.allow_ml_dsa(true);
-    wa
+    webauthn_all()
 }
 
 fn register(
@@ -108,6 +105,10 @@ fn signature_from_another_key_rejected_every_algorithm() {
         let mut impostor = Authenticator::new(alg, 13);
         if alg == Alg::Rs256 {
             impostor = Authenticator::with_key(rsa_key(RSA_4096), 13);
+        }
+        #[cfg(any(feature = "rs384", feature = "rs512", feature = "rsa-pss"))]
+        if alg.is_rsa() && alg != Alg::Rs256 {
+            impostor = Authenticator::with_key(rsa_key_for(RSA_4096, alg), 13);
         }
         impostor.credential_id = authenticator.credential_id;
         let err = authenticate(&wa, &mut impostor, &credential).unwrap_err();
