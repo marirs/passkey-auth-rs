@@ -294,6 +294,18 @@ assert_eq!(rp.as_str(), "example.com");
 `RpId::new` itself stores its input verbatim — pass a bare hostname
 or call `try_from_url` first.
 
+### Storing ceremony state and credentials
+
+Keep each `RegistrationState` and `AuthenticationState` on the server and
+use it once: remove it from the store when `finish_*` is called, whether
+the call succeeds or fails. A state that stays in the store lets a captured
+response be replayed until the state expires after 300 seconds, and the
+counter check does not catch a replay for a credential whose counter stays
+at 0. Store the credential ID under a unique key: `finish_registration`
+does not know the credentials you already hold, so registering an ID that
+exists would otherwise overwrite another user's credential. Pass the
+existing IDs to `start_registration` as `existing` too.
+
 ### Client-side encoding
 
 The browser's `AuthenticatorResponse` fields (`attestationObject`,

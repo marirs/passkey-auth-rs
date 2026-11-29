@@ -402,6 +402,11 @@ pub struct AuthenticationChallenge {
 /// user id, in-memory map). Treat as secret-ish: contains the
 /// challenge we issued.
 ///
+/// Use each state once. Remove it from the store when `finish_*` is called,
+/// whether the call succeeds or fails: a state that stays in the store lets
+/// a captured response be replayed until the state expires (an assertion
+/// with a counter of 0 is not caught by the counter check).
+///
 /// The state carries a `created_at` (Unix seconds, UTC) so callers can
 /// reject stale ceremonies without needing their own out-of-band TTL.
 /// `finish_*` ALSO enforces a hard ceiling (see

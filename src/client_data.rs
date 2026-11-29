@@ -76,6 +76,13 @@ pub(crate) fn validate<'b>(
     Ok(raw)
 }
 
+/// Equality of two byte strings whose running time does not depend on
+/// where they first differ, so the issued challenge is not probed byte by
+/// byte. The lengths are not secret.
+fn same_bytes(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
 /// Runs the `clientDataJSON` checks on the decoded JSON bytes. `strict`
 /// selects the base64 decoder for the inner `challenge` field.
 pub(crate) fn check(
@@ -102,7 +109,8 @@ pub(crate) fn check(
 
     // Challenges this crate issues are 32 bytes; longer ones still decode.
     let mut buf = [0u8; 64];
-    if *b64url_decode_into(&p.challenge, &mut buf, strict)? != *expected_challenge.as_bytes() {
+    let got = b64url_decode_into(&p.challenge, &mut buf, strict)?;
+    if !same_bytes(&got, expected_challenge.as_bytes()) {
         return Err(Error::ChallengeMismatch);
     }
 
@@ -154,6 +162,36 @@ mod tests {
         .unwrap();
         // Returned raw is the decoded JSON, suitable for hashing.
         assert!(raw.starts_with(b"{\"type\":\"webauthn.create\""));
+    }
+
+    #[test]
+    fn same_bytes_compares_every_byte_and_the_length() {
+        assert!(same_bytes(b"", b""));
+        assert!(same_bytes(b"abc", b"abc"));
+        assert!(!same_bytes(b"abc", b"abd"));
+        assert!(!same_bytes(b"abc", b"xbc"));
+        assert!(!same_bytes(b"abc", b"ab"));
+        assert!(!same_bytes(b"ab", b"abc"));
+    }
+
+    #[test]
+    fn challenge_differing_in_the_last_byte_rejected() {
+        let chal = Challenge(vec![1, 2, 3, 4]);
+        let cdj = make_cdj(
+            "webauthn.create",
+            &Challenge(vec![1, 2, 3, 5]).to_b64url(),
+            "https://example.com",
+        );
+        let err = validate(
+            &cdj,
+            &mut [0; 1024],
+            TYPE_REGISTER,
+            &chal,
+            "https://example.com",
+            false,
+        )
+        .unwrap_err();
+        assert!(matches!(err, Error::ChallengeMismatch));
     }
 
     #[test]

@@ -38,6 +38,17 @@
   RSA test key (`Cargo.toml` `exclude`). The tests that read them run from
   the repository.
 
+### Security
+
+- The challenge in `clientDataJSON` is compared in constant time.
+- The README and the ceremony state documentation state that a state is
+  used once and removed from the store, and that credential IDs are stored
+  under a unique key.
+- The CI workflow runs with read-only repository permissions and its
+  actions are pinned to commit hashes.
+- Dependency advisories were checked with `cargo audit` and
+  `cargo deny check advisories`; none apply.
+
 ### Unchanged
 
 - Without new features or builders, `pubKeyCredParams` is ES256, EdDSA,
