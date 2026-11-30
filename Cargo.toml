@@ -1,3 +1,8 @@
+[workspace]
+members = [".", "passkey-auth-mds"]
+# The fuzz crates carry their own workspace roots.
+exclude = ["fuzz", "passkey-auth-mds/fuzz"]
+
 [package]
 name        = "passkey-auth"
 version     = "0.3.2"
@@ -12,7 +17,7 @@ categories  = ["authentication", "cryptography"]
 authors     = ["Sriram <marirs@gmail.com>"]
 # The Wycheproof vectors and the 8192-bit RSA key are the bulk of the
 # test fixtures; the tests that read them run from the repository.
-exclude     = ["fuzz/", ".github/", "tests/fixtures/wycheproof-*.json", "tests/fixtures/rsa-8192-test-key.pk8.der"]
+exclude     = ["fuzz/", "passkey-auth-mds/", ".github/", "tests/fixtures/wycheproof-*.json", "tests/fixtures/rsa-8192-test-key.pk8.der"]
 
 [package.metadata.docs.rs]
 features = ["pqc", "es384", "es512", "ed448", "rs384", "rs512", "rsa-pss", "fully-specified"]

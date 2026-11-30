@@ -1,0 +1,54 @@
+[package]
+name         = "passkey-auth-mds"
+version      = "0.1.0"
+edition      = "2024"
+rust-version = "1.89"
+license      = "MIT OR Apache-2.0"
+description  = "FIDO Metadata Service (MDS3) BLOB verification and authenticator metadata lookup in pure Rust (no openssl)."
+repository   = "https://github.com/marirs/passkey-auth-rs"
+readme       = "README.md"
+keywords     = ["fido", "webauthn", "passkey", "metadata", "mds"]
+categories   = ["authentication", "cryptography", "parser-implementations"]
+authors      = ["Sriram <marirs@gmail.com>"]
+exclude      = ["fuzz/"]
+
+[package.metadata.docs.rs]
+features = ["crl", "fetch"]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lints.rust]
+unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)", "cfg(docsrs)"] }
+
+[dependencies]
+# Signatures: RustCrypto only, no openssl, no ring.
+p256       = { version = "0.14", features = ["ecdsa"] }
+p384       = { version = "0.14", features = ["ecdsa"] }
+rsa        = { version = "0.10", default-features = false, features = ["std", "encoding", "pkcs1v15"] }
+sha2       = { version = "0.11", features = ["oid"] }
+# X.509 and DER.
+x509-cert  = { version = "0.3", features = ["std"] }
+const-oid  = "0.10"
+# JWS and JSON.
+base64     = "0.23"
+serde      = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror  = "2"
+
+# Optional network fetch of the BLOB. The core never does I/O.
+reqwest    = { version = "0.13", default-features = false, features = ["rustls"], optional = true }
+
+[features]
+default = []
+# Revocation checks against CRLs the caller supplies (no fetching).
+crl     = []
+# `fetch_blob`, an async HTTPS download with a size cap.
+fetch   = ["dep:reqwest"]
+
+[dev-dependencies]
+passkey-auth = { path = "..", version = "0.3.2" }
+x509-cert    = { version = "0.3", features = ["builder", "std"] }
+p256         = { version = "0.14", features = ["ecdsa", "pkcs8", "pem"] }
+rsa          = { version = "0.10", default-features = false, features = ["std", "encoding", "pkcs1v15"] }
+rand         = "0.10"
+tokio        = { version = "1", features = ["macros", "rt", "net", "io-util"] }

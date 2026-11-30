@@ -421,3 +421,7 @@ Licensed under either of
 - Apache License, Version 2.0 ([LICENSE-APACHE](APACHE-LICENSE) or
   <http://www.apache.org/licenses/LICENSE-2.0>)
 - MIT License ([LICENSE](LICENSE) or <https://opensource.org/licenses/MIT>)
+
+## Related crates
+
+`passkey-auth-mds/` in this repository verifies the FIDO Metadata Service BLOB and looks up authenticators by the AAGUID this crate returns. `passkey-auth` does not depend on it.
