@@ -59,11 +59,11 @@ The pinned anchor is GlobalSign Root CA - R3, the root FIDO documents for MDS3 s
 
 ## Policy
 
-`Policy::default()` refuses an entry with any status report of `REVOKED`, `ATTESTATION_KEY_COMPROMISE`, `USER_KEY_REMOTE_COMPROMISE`, `USER_KEY_PHYSICAL_COMPROMISE` or `USER_VERIFICATION_BYPASS`, whatever its date. `min_certification` asks for a level (`CertLevel::L1` to `L3Plus`) among the reports. `entry.latest_status()` returns the report with the latest `effectiveDate` for callers that want their own rule.
+`Policy::default()` refuses an entry with any status report of `REVOKED`, `ATTESTATION_KEY_COMPROMISE`, `USER_KEY_REMOTE_COMPROMISE`, `USER_KEY_PHYSICAL_COMPROMISE` or `USER_VERIFICATION_BYPASS`, whatever its date. `min_certification` asks for a level (`CertLevel::L1` to `L3Plus`) among the reports. A status this version does not know is kept as `Status::Unknown(text)` and passes the default policy unless you add it to `reject`. An entry with no status reports passes too, unless `min_certification` is set. `entry.latest_status()` returns the report with the latest `effectiveDate` for callers that want their own rule.
 
 ## Safety
 
-`#![forbid(unsafe_code)]`. Input size is capped, header and certificate sizes are capped, and typed parsing bounds JSON depth for known fields; unknown fields are skipped without recursion. Hostile input returns an error. A fuzz target set lives in `fuzz/` (`cargo fuzz run blob_verify`).
+`#![forbid(unsafe_code)]`. Input size is capped (a 64 MiB BLOB parses to several times that in memory, so lower `max_blob_bytes` where memory is tight), header and certificate sizes are capped, and typed parsing bounds JSON depth for known fields; unknown fields are skipped without recursion. Hostile input returns an error. A fuzz target set lives in `fuzz/` (`cargo fuzz run blob_verify`).
 
 ## Licence
 
