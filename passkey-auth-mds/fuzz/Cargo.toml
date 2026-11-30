@@ -1,0 +1,40 @@
+[package]
+name = "passkey-auth-mds-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+passkey-auth-mds = { path = ".." }
+
+# Keeps the fuzz crate out of any parent workspace.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "jws_parse"
+path = "fuzz_targets/jws_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "blob_payload"
+path = "fuzz_targets/blob_payload.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "blob_verify"
+path = "fuzz_targets/blob_verify.rs"
+test = false
+doc = false
+bench = false

@@ -49,13 +49,16 @@ jobs:
         with:
           toolchain: stable
       - name: Build
-        run: cargo build --all-targets --verbose
+        run: cargo build --workspace --all-targets --verbose
 
       - name: Test
-        run: cargo test --all-targets --verbose
+        run: cargo test --workspace --all-targets --verbose
+
+      - name: Test passkey-auth-mds with crl
+        run: cargo test -p passkey-auth-mds --features crl --verbose
 
       - name: Doc-tests
-        run: cargo test --doc --verbose
+        run: cargo test --workspace --doc --verbose
 
   # -------------------------------------------------------------------------
   # Formatting check. Cheap, run on a single Linux box.
@@ -83,7 +86,7 @@ jobs:
         with:
           toolchain: stable
           components: clippy
-      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
   # -------------------------------------------------------------------------
   # MSRV check: confirms the crate still builds on the rust-version we
@@ -98,7 +101,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2
         with:
           toolchain: '1.89'
-      - run: cargo build --all-targets
+      - run: cargo build --workspace --all-targets
+      - run: cargo build -p passkey-auth-mds --features crl
 
   # -------------------------------------------------------------------------
   # Docs build sanity check. Catches broken doc links / examples before
@@ -114,4 +118,4 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2
         with:
           toolchain: stable
-      - run: cargo doc --no-deps --all-features
+      - run: cargo doc --workspace --no-deps --all-features
